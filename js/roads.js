@@ -4,8 +4,15 @@
 // - 掲示場や出発地点は、いちばん近い道の上の点に吸着させる。
 // - ダイクストラ法で、点どうしの道に沿った最短距離の表を作る（車は一方通行を守るので、行きと帰りで違うことがある）。
 // - ルートが決まったら、区間ごとの道に沿った線を返す（地図に描くため）。
+// - 雪道の慣れ（plan.js の SNOW_LEVELS）を渡すと、道の種類と坂の急さで「走りにくさ」を重みにして道を選ぶ。
+//   距離の表は、選ぶための重み（cost）と、その道の本当の長さ（length）の両方を返す。
+
+import { snowFactor } from "./plan.js";
 
 export const CAR_FWD = 1, CAR_BACK = 2, FOOT = 4, BIKE = 8;
+/** 道の種類（tools/build-komoro.mjs の wayClass と同じ並び）。道路データに種類がないときは生活道路とみなす。 */
+export const ROAD_CLASSES = ["幹線道路", "地域の主な道", "生活道路", "狭い道・未舗装", "歩道・小道", "階段"];
+const DEFAULT_CLASS = 2;
 /** 道からこれより離れた点は吸着させない（メートル）。 */
 export const MAX_SNAP_M = 400;
 const CELL = 0.002; // 吸着の検索に使う格子の大きさ（度、約200m）
@@ -35,6 +42,7 @@ export function loadNetwork(data) {
     lat[i] = la / 1e5; lon[i] = lo / 1e5;
   }
   const { a, b, len, f, g } = data.edges;
+  const cls = data.edges.c, grade = data.edges.s;
   const m = a.length;
   const edges = new Array(m);
   for (let e = 0; e < m; e++) {
@@ -52,7 +60,10 @@ export function loadNetwork(data) {
     for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + haversine(pts[k - 1][0], pts[k - 1][1], pts[k][0], pts[k][1]));
     const length = len[e] / 10;
     const scale = cum[cum.length - 1] > 0 ? length / cum[cum.length - 1] : 0;
-    edges[e] = { a: a[e], b: b[e], length, flags: f[e], pts, cum: cum.map((c) => c * scale) };
+    edges[e] = {
+      a: a[e], b: b[e], length, flags: f[e], cls: cls ? cls[e] : DEFAULT_CLASS, grade: grade ? grade[e] : 0,
+      pts, cum: cum.map((c) => c * scale),
+    };
   }
   // 吸着の検索用の格子（辺の各区間を、通る格子に登録する）
   const grid = new Map();
@@ -73,9 +84,11 @@ export function loadNetwork(data) {
   return { n, lat, lon, edges, grid, key, graphs: {} };
 }
 
-/** 移動手段ごとの、向きつきの辺の表（CSR）。 */
-function graphFor(net, mode) {
-  if (net.graphs[mode]) return net.graphs[mode];
+/** 移動手段・雪道の慣れごとの、向きつきの辺の表（CSR）。重み w は「長さ × 走りにくさ」。 */
+function graphFor(net, mode, snow = "expert") {
+  const cacheKey = `${mode}|${snow}`;
+  if (net.graphs[cacheKey]) return net.graphs[cacheKey];
+  const fac = Float64Array.from(net.edges, (ed) => snowFactor(snow, ed.cls, ed.grade));
   const deg = new Int32Array(net.n + 1);
   const dirs = net.edges.map((ed) => directions(ed.flags, mode));
   net.edges.forEach((ed, e) => { if (dirs[e].fwd) deg[ed.a + 1]++; if (dirs[e].back) deg[ed.b + 1]++; });
@@ -83,12 +96,13 @@ function graphFor(net, mode) {
   const fill = deg.slice();
   const to = new Int32Array(deg[net.n]), w = new Float64Array(deg[net.n]), arcEdge = new Int32Array(deg[net.n]);
   net.edges.forEach((ed, e) => {
-    if (dirs[e].fwd) { const p = fill[ed.a]++; to[p] = ed.b; w[p] = ed.length; arcEdge[p] = e; }
-    if (dirs[e].back) { const p = fill[ed.b]++; to[p] = ed.a; w[p] = ed.length; arcEdge[p] = e; }
+    if (dirs[e].fwd) { const p = fill[ed.a]++; to[p] = ed.b; w[p] = ed.length * fac[e]; arcEdge[p] = e; }
+    if (dirs[e].back) { const p = fill[ed.b]++; to[p] = ed.a; w[p] = ed.length * fac[e]; arcEdge[p] = e; }
   });
-  const g = { start: deg, to, w, arcEdge, dirs };
-  g.main = mainComponent(net.n, g);
-  return (net.graphs[mode] = g);
+  const g = { start: deg, to, w, arcEdge, dirs, fac };
+  // 通れるかどうかは雪道の慣れで変わらないので、まとまりは移動手段ごとに1回だけ求める
+  g.main = net.graphs[`${mode}|expert`]?.main ?? mainComponent(net.n, g);
+  return (net.graphs[cacheKey] = g);
 }
 
 /**
@@ -139,7 +153,7 @@ function mainComponent(n, g) {
  * 返り値: { edge, offset（a からの距離 m）, dist（道までの距離 m）, lat, lon } か、近くに道がなければ null。
  */
 export function snap(net, p, mode) {
-  const g = graphFor(net, mode);
+  const g = graphFor(net, mode, "expert");
   const kx = Math.cos(p.lat * RAD) * 111320, ky = 110540;
   const ci = Math.floor(p.lat / CELL), cj = Math.floor(p.lon / CELL);
   const maxRing = Math.ceil(MAX_SNAP_M / 180) + 1;
@@ -178,9 +192,13 @@ export function snap(net, p, mode) {
   return best;
 }
 
-/** 二分ヒープつきのダイクストラ法。吸着点 src から全点への距離（と、たどった辺）。 */
+/**
+ * 二分ヒープつきのダイクストラ法。吸着点 src から全点への重み（dist）と、その道の本当の長さ（len）、
+ * たどった辺（pred）。
+ */
 function dijkstra(net, g, src, withPred = false) {
   const dist = new Float64Array(net.n).fill(Infinity);
+  const len = new Float64Array(net.n).fill(Infinity);
   const pred = withPred ? new Int32Array(net.n).fill(-1) : null;
   const heapN = [], heapD = [];
   const push = (v, d) => {
@@ -209,43 +227,45 @@ function dijkstra(net, g, src, withPred = false) {
     }
     return [v, d];
   };
-  const ed = net.edges[src.edge], d0 = g.dirs[src.edge];
-  if (d0.fwd) { dist[ed.b] = ed.length - src.offset; push(ed.b, dist[ed.b]); if (pred) pred[ed.b] = -2; }
-  if (d0.back && src.offset < dist[ed.a]) { dist[ed.a] = src.offset; push(ed.a, src.offset); if (pred) pred[ed.a] = -2; }
+  const ed = net.edges[src.edge], d0 = g.dirs[src.edge], f0 = g.fac[src.edge];
+  if (d0.fwd) { len[ed.b] = ed.length - src.offset; dist[ed.b] = len[ed.b] * f0; push(ed.b, dist[ed.b]); if (pred) pred[ed.b] = -2; }
+  if (d0.back && src.offset * f0 < dist[ed.a]) { len[ed.a] = src.offset; dist[ed.a] = src.offset * f0; push(ed.a, dist[ed.a]); if (pred) pred[ed.a] = -2; }
   while (heapN.length) {
     const [v, d] = pop();
     if (d > dist[v]) continue;
     for (let p = g.start[v]; p < g.start[v + 1]; p++) {
       const u = g.to[p], nd = d + g.w[p];
-      if (nd < dist[u]) { dist[u] = nd; if (pred) pred[u] = p; push(u, nd); }
+      if (nd < dist[u]) { dist[u] = nd; len[u] = len[v] + net.edges[g.arcEdge[p]].length; if (pred) pred[u] = p; push(u, nd); }
     }
   }
-  return { dist, pred };
+  return { dist, len, pred };
 }
 
-/** src から tgt（どちらも吸着点）までの距離と、どこから辺に入ったか。 */
-function reach(net, g, src, tgt, dist) {
-  const ed = net.edges[tgt.edge], d = g.dirs[tgt.edge];
-  let best = Infinity, via = null;
+/** src から tgt（どちらも吸着点）までの重み（best）と本当の長さ（length）、どこから辺に入ったか。 */
+function reach(net, g, src, tgt, { dist, len }) {
+  const ed = net.edges[tgt.edge], d = g.dirs[tgt.edge], f = g.fac[tgt.edge];
+  let best = Infinity, length = Infinity, via = null;
+  const take = (cost, l, v) => { if (cost < best) { best = cost; length = l; via = v; } };
   if (src.edge === tgt.edge) {
-    if (tgt.offset >= src.offset && d.fwd) { best = tgt.offset - src.offset; via = "same"; }
-    if (tgt.offset <= src.offset && d.back && src.offset - tgt.offset < best) { best = src.offset - tgt.offset; via = "same"; }
+    if (tgt.offset >= src.offset && d.fwd) take((tgt.offset - src.offset) * f, tgt.offset - src.offset, "same");
+    if (tgt.offset <= src.offset && d.back) take((src.offset - tgt.offset) * f, src.offset - tgt.offset, "same");
   }
-  if (d.fwd && dist[ed.a] + tgt.offset < best) { best = dist[ed.a] + tgt.offset; via = "a"; }
-  if (d.back && dist[ed.b] + ed.length - tgt.offset < best) { best = dist[ed.b] + ed.length - tgt.offset; via = "b"; }
-  return { best, via };
+  if (d.fwd) take(dist[ed.a] + tgt.offset * f, len[ed.a] + tgt.offset, "a");
+  if (d.back) take(dist[ed.b] + (ed.length - tgt.offset) * f, len[ed.b] + ed.length - tgt.offset, "b");
+  return { best, length, via };
 }
 
 /**
- * 点どうしの道に沿った距離の表（m）。行 i → 列 j。
- * 吸着できない点や、たどり着けない組は、直線距離 × fallbackFactor にする。
- * 返り値: { matrix: Float64Array(M*M), snaps, unsnapped: 添字の配列, unreachable: 組の数 }
+ * 点どうしの道に沿った距離の表。行 i → 列 j。
+ * matrix は道を選ぶための重み（雪道の慣れ snow で、走りにくい道ほど長くみなす）、lengths はその道の本当の長さ（m）。
+ * 吸着できない点や、たどり着けない組は、どちらも直線距離 × fallbackFactor にする。
+ * 返り値: { matrix, lengths: Float64Array(M*M), snaps, unsnapped: 添字の配列, unreachable: 組の数 }
  */
-export function distanceMatrix(net, points, mode, fallbackFactor = 1.3) {
-  const g = graphFor(net, mode);
+export function distanceMatrix(net, points, mode, fallbackFactor = 1.3, snow = "expert") {
+  const g = graphFor(net, mode, snow);
   const M = points.length;
   const snaps = points.map((p) => snap(net, p, mode));
-  const matrix = new Float64Array(M * M);
+  const matrix = new Float64Array(M * M), lengths = new Float64Array(M * M);
   let unreachable = 0;
   const straight = (i, j) => haversine(points[i].lat, points[i].lon, points[j].lat, points[j].lon) * fallbackFactor;
   for (let i = 0; i < M; i++) {
@@ -254,17 +274,20 @@ export function distanceMatrix(net, points, mode, fallbackFactor = 1.3) {
     for (let j = 0; j < M; j++) {
       if (i === j) continue;
       const sj = snaps[j];
-      let d = Infinity;
+      let d = Infinity, l = Infinity;
       if (run && sj) {
         // 道に乗るまで・道から降りるまでの距離も足す
-        d = reach(net, g, si, sj, run.dist).best + si.dist + sj.dist;
+        const r = reach(net, g, si, sj, run);
+        d = r.best + si.dist + sj.dist;
+        l = r.length + si.dist + sj.dist;
         if (d === Infinity) unreachable++;
       }
       matrix[i * M + j] = d === Infinity ? straight(i, j) : d;
+      lengths[i * M + j] = d === Infinity ? straight(i, j) : l;
     }
   }
   const unsnapped = snaps.map((s, i) => (s ? -1 : i)).filter((i) => i >= 0);
-  return { matrix, snaps, unsnapped, unreachable };
+  return { matrix, lengths, snaps, unsnapped, unreachable };
 }
 
 /** 辺の上で、a からの距離が from から to までの間にある形の点（進む向きの順）。 */
@@ -279,14 +302,15 @@ function between(ed, from, to) {
  * 点の並び（吸着点つき）を、道に沿った線（[lat, lon] の並び）にする。
  * 吸着できない点との区間は、まっすぐ結ぶ。
  */
-export function routePath(net, points, snaps, mode) {
-  const g = graphFor(net, mode);
+export function routePath(net, points, snaps, mode, snow = "expert") {
+  const g = graphFor(net, mode, snow);
   const line = [[points[0].lat, points[0].lon]];
   for (let i = 1; i < points.length; i++) {
     const s = snaps[i - 1], t = snaps[i];
     if (s && t) {
-      const { dist, pred } = dijkstra(net, g, s, true);
-      const { best, via } = reach(net, g, s, t, dist);
+      const run = dijkstra(net, g, s, true);
+      const { pred } = run;
+      const { best, via } = reach(net, g, s, t, run);
       if (best < Infinity) {
         line.push([s.lat, s.lon]);
         if (via === "same") line.push(...between(net.edges[s.edge], s.offset, t.offset));

@@ -163,3 +163,6 @@ input[type="search"] {
 .tp-mode { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .tp-mode select { width: auto; margin-top: 0; padding: 4px 8px; font-size: 15px; }
 .mode-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 6px; background: #EEF5FC; color: var(--brand); font-size: 12px; font-weight: 700; vertical-align: middle; }
+.snow { border: 0; padding: 0; margin: 12px 0 0; }
+.snow legend { font-weight: 700; padding: 0; }
+.snow .hint { margin-top: 4px; }

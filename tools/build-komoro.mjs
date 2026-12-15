@@ -3,11 +3,14 @@
 //   data/komoro-boundary.json 市の境界と中心（地図と、市の外かどうかの判定用）
 //   data/komoro-places.json   駅・役所・学校・地区名など（出発地点・終点を名前で探す用）
 //
-//   node tools/build-komoro.mjs <roads.json> <boundary.json> [places.json]
+//   node tools/build-komoro.mjs <roads.json> <boundary.json> [places.json] [--dem <標高タイルのフォルダ>]
+//
+// --dem を付けると、国土地理院の標高タイル（tools/dem.mjs）から道ごとの坂の急さを入れる（雪道の計算に使う）。
 //
 // roads.json と boundary.json は Overpass API から取得したもの（下の QUERIES）。
 // 道路データは © OpenStreetMap contributors、ODbL 1.0。できたファイルも ODbL で公開する。
 import { readFileSync, writeFileSync } from "node:fs";
+import { elevationReader } from "./dem.mjs";
 
 export const QUERIES = {
   // 小諸市（OSM relation 3594017）の範囲より約1km広い四角の道路
@@ -68,6 +71,66 @@ function haversine(a, b) {
   const dp = (b[0] - a[0]) * rad, dl = (b[1] - a[1]) * rad;
   const h = Math.sin(dp / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(dl / 2) ** 2;
   return 2 * r * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/**
+ * 道の種類（雪道・凍結での走りやすさの目安）。js/roads.js の ROAD_CLASSES と同じ並び。
+ *   0 幹線道路（国道・主要地方道・県道。除雪が先に入る）
+ *   1 地域の主な道（市道の幹線）
+ *   2 生活道路（住宅地の道など）
+ *   3 狭い道・未舗装（私道・農道・林道・砂利道）
+ *   4 歩道・自転車道・小道
+ *   5 階段
+ * 橋は凍りやすいので、別に印（8）をつける。
+ */
+export const BRIDGE = 8;
+export function wayClass(t) {
+  const hw = t.highway;
+  const UNPAVED = /^(unpaved|gravel|fine_gravel|dirt|earth|ground|grass|sand|mud|compacted|pebblestone)$/;
+  let c;
+  if (/^(motorway|trunk|primary|secondary)(_link)?$/.test(hw)) c = 0;
+  else if (/^tertiary(_link)?$/.test(hw)) c = 1;
+  else if (hw === "steps") c = 5;
+  else if (/^(footway|path|pedestrian|cycleway|bridleway)$/.test(hw)) c = 4;
+  else if (hw === "service" || hw === "track") c = 3;
+  else c = 2;
+  if (c <= 2 && UNPAVED.test(t.surface || "")) c = 3;
+  const bridge = t.bridge && t.bridge !== "no";
+  return c | (bridge ? BRIDGE : 0);
+}
+
+/**
+ * 道の形（[lat, lon] の並び）と標高の読み取り関数から、その道の坂の急さ（%）を出す。
+ * 10m ごとに標高を読み、80m の区間ごとの坂を平均する（標高タイルの細かい揺れや、
+ * 山すその切り通しで拾う誤差をならすため。長い道の一部だけが急なときに、道全体を急とみなさないため）。
+ * 橋・トンネルは地面の標高と違うので 0 にする。
+ */
+export function roadGrade(pts, elevation, tags = {}) {
+  if (!elevation || (tags.bridge && tags.bridge !== "no") || (tags.tunnel && tags.tunnel !== "no")) return 0;
+  const STEP = 10, WINDOW = 80;
+  const samples = [pts[0]];
+  let carry = 0;
+  for (let k = 1; k < pts.length; k++) {
+    const seg = haversine(pts[k - 1], pts[k]);
+    let d = STEP - carry;
+    while (d <= seg) {
+      const u = d / seg;
+      samples.push([pts[k - 1][0] + u * (pts[k][0] - pts[k - 1][0]), pts[k - 1][1] + u * (pts[k][1] - pts[k - 1][1])]);
+      d += STEP;
+    }
+    carry = seg - (d - STEP);
+  }
+  const total = (samples.length - 1) * STEP + carry;
+  if (total < 15) return 0;
+  const last = pts[pts.length - 1];
+  if (carry > 1) samples.push(last);
+  const h = samples.map(([la, lo]) => elevation(la, lo));
+  if (h.some((v) => !Number.isFinite(v))) return 0;
+  const w = Math.min(WINDOW / STEP, samples.length - 1);
+  const span = samples.length - 1 <= w ? total : w * STEP;
+  let sum = 0, count = 0;
+  for (let i = 0; i + w < samples.length; i++) { sum += Math.abs(h[i + w] - h[i]) / span; count++; }
+  return Math.min(40, Math.round((sum / count) * 100));
 }
 
 /** 道（way）のタグから、車（向き）・徒歩・自転車で通れるかを決める。 */
@@ -135,7 +198,8 @@ function rings(boundary) {
   return out;
 }
 
-export function build(roads, boundary) {
+/** elevation: (lat, lon) => 標高 m。渡さなければ坂は 0 にする。 */
+export function build(roads, boundary, elevation = null) {
   const coord = new Map();
   for (const e of roads.elements) if (e.type === "node") coord.set(e.id, [e.lat, e.lon]);
   const ways = [];
@@ -143,7 +207,7 @@ export function build(roads, boundary) {
     if (e.type !== "way") continue;
     const flags = wayFlags(e.tags || {});
     const nodes = e.nodes.filter((id) => coord.has(id));
-    if (flags && nodes.length >= 2) ways.push({ nodes, flags });
+    if (flags && nodes.length >= 2) ways.push({ nodes, flags, cls: wayClass(e.tags || {}), tags: e.tags || {} });
   }
   // 交差点と道の端だけを点にする
   const uses = new Map();
@@ -161,7 +225,7 @@ export function build(roads, boundary) {
       const pts = ids.map((id) => coord.get(id));
       let len = 0;
       for (let k = 1; k < pts.length; k++) len += haversine(pts[k - 1], pts[k]);
-      if (ids[0] !== ids[ids.length - 1] || len > 0) edges.push({ a: ids[0], b: ids[ids.length - 1], len, flags: w.flags, pts });
+      if (ids[0] !== ids[ids.length - 1] || len > 0) edges.push({ a: ids[0], b: ids[ids.length - 1], len, flags: w.flags, cls: w.cls, grade: roadGrade(pts, elevation, w.tags), pts });
       from = i;
     }
   }
@@ -182,11 +246,13 @@ export function build(roads, boundary) {
     if (!index.has(id)) { index.set(id, nodeList.length); nodeList.push(coord.get(id)); }
     return index.get(id);
   };
-  const out = { a: [], b: [], len: [], f: [], g: [] };
+  const out = { a: [], b: [], len: [], f: [], c: [], s: [], g: [] };
   for (const e of kept) {
     out.a.push(idOf(e.a)); out.b.push(idOf(e.b));
     out.len.push(Math.max(1, Math.round(e.len * 10))); // 0.1m 単位
     out.f.push(e.flags);
+    out.c.push(e.cls);
+    out.s.push(e.grade);
     const mid = simplify(e.pts, 2).slice(1, -1);
     if (!mid.length) { out.g.push(0); continue; }
     const flat = [];
@@ -200,7 +266,11 @@ export function build(roads, boundary) {
   const attribution = "© OpenStreetMap contributors (ODbL)";
   const osmTimestamp = roads.osm3s?.timestamp_osm_base;
   return {
-    roads: { v: 1, attribution, osmTimestamp, nodes, edges: out },
+    roads: {
+      v: 2, attribution, osmTimestamp,
+      ...(elevation ? { elevationSource: "国土地理院 標高タイル（基盤地図情報 数値標高モデル）" } : {}),
+      nodes, edges: out,
+    },
     boundary: {
       v: 1, name: "小諸市", attribution, osmTimestamp: boundary.osm3s?.timestamp_osm_base,
       rings: rings(boundary).map((r) => r.map(([lat, lon]) => [+lat.toFixed(5), +lon.toFixed(5)])),
@@ -209,12 +279,16 @@ export function build(roads, boundary) {
 }
 
 if (process.argv[1]?.endsWith("build-komoro.mjs")) {
-  const [roadsPath, boundaryPath, placesPath] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const demAt = args.indexOf("--dem");
+  const demDir = demAt >= 0 ? args.splice(demAt, 2)[1] : null;
+  const [roadsPath, boundaryPath, placesPath] = args;
   if (!roadsPath || !boundaryPath) {
-    console.error(`使い方: node tools/build-komoro.mjs <roads.json> <boundary.json>\nOverpass API の問い合わせ:\n${JSON.stringify(QUERIES, null, 2)}`);
+    console.error(`使い方: node tools/build-komoro.mjs <roads.json> <boundary.json> [places.json] [--dem <標高タイルのフォルダ>]\nOverpass API の問い合わせ:\n${JSON.stringify(QUERIES, null, 2)}`);
     process.exit(1);
   }
-  const { roads, boundary } = build(JSON.parse(readFileSync(roadsPath, "utf8")), JSON.parse(readFileSync(boundaryPath, "utf8")));
+  const elevation = demDir ? elevationReader(demDir) : null;
+  const { roads, boundary } = build(JSON.parse(readFileSync(roadsPath, "utf8")), JSON.parse(readFileSync(boundaryPath, "utf8")), elevation);
   const json = JSON.stringify(roads);
   writeFileSync(new URL("../data/komoro.json", import.meta.url), json);
   writeFileSync(new URL("../data/komoro-boundary.json", import.meta.url), JSON.stringify(boundary));
