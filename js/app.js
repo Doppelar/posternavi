@@ -72,16 +72,34 @@ function teamDepot(i) {
   const { settings } = state;
   const start = tp.start || state.start;
   const end = tp.end || (settings.returnToStart ? start : settings.endFixed ? state.end : null);
-  return { start, end, mode: tp.mode || settings.mode };
+  return { start, end, mode: tp.mode || settings.mode, snow: tp.snow || settings.snow };
 }
-const hasTeamPlaces = (teams) => state.teamPlaces.slice(0, teams).some((tp) => tp?.start || tp?.end || tp?.mode);
+/** 班ごとに変えた設定があるか（出発地点・終点・移動手段・雪道の慣れ）。 */
+const teamChanged = (tp) => !!(tp?.start || tp?.end || tp?.mode || tp?.snow);
+const hasTeamPlaces = (teams) => state.teamPlaces.slice(0, teams).some(teamChanged);
 /** 班のルートの移動手段（班ごとに決めていなければ共通のもの）。 */
 const routeMode = (plan, r) => r.mode || plan.mode;
 /** 計算したときの雪道の慣れ（この機能より前に計算したルートは「慣れている」と同じ）。 */
 const planSnow = (plan) => plan.snow || "expert";
+/** 班のルートの雪道の慣れ（班ごとに決めていなければ共通のもの）。 */
+const routeSnow = (plan, r) => r.snow || planSnow(plan);
+const mixedSnow = (plan) => new Set(plan.routes.map((r) => routeSnow(plan, r))).size > 1;
+/** 所要時間の見積もりに使った速さ（移動手段と雪道の慣れの組ごと）。 */
+const speedText = (plan) => {
+  const combos = new Map();
+  for (const r of plan.routes) {
+    const m = routeMode(plan, r), s = routeSnow(plan, r);
+    const label = `${MODES[m]?.label}${mixedSnow(plan) ? `（${SNOW_LEVELS[s]?.label}）` : ""}`;
+    combos.set(label, `${label}${Math.round(MODES[m]?.kmh * snowSpeed(s) * 10) / 10}km/h`);
+  }
+  return [...combos.values()].join("・");
+};
 /** ルートの説明に添える、雪道の慣れの一文。 */
 const snowNote = (plan) => {
-  const s = planSnow(plan);
+  if (mixedSnow(plan)) {
+    return `雪道・凍結への慣れは班ごとに、不慣れな班ほど狭い道・急な坂・橋を避けた道を選んでいます。${plan.roads ? "" : "（直線距離で計算したので、道の選び方は変わらず、時間だけ班ごとに見積もっています）"}`;
+  }
+  const s = routeSnow(plan, plan.routes[0] || {});
   if (s === "expert") return "";
   return `雪道・凍結に「${SNOW_LEVELS[s].label}」として、${s === "beginner" ? "狭い道・急な坂・橋をできるだけ避けた" : "急な坂や狭い道を少し避けた"}順です。${plan.roads ? "" : "（直線距離で計算したので、道の選び方は変わらず、時間だけゆっくりめに見積もっています）"}`;
 };
@@ -223,17 +241,23 @@ function teamPlacesCard() {
           ${Object.entries(MODES).map(([k, m]) => `<option value="${k}" ${tp.mode === k ? "selected" : ""}>${m.label}</option>`).join("")}
         </select>
       </label>
+      <label class="tp-line tp-mode">雪道・凍結に
+        <select name="teamSnow" data-i="${i}">
+          <option value="">共通（${esc(SNOW_LEVELS[settings.snow]?.label)}）</option>
+          ${Object.entries(SNOW_LEVELS).map(([k, s]) => `<option value="${k}" ${tp.snow === k ? "selected" : ""}>${s.label}</option>`).join("")}
+        </select>
+      </label>
       <div class="row">
         <button class="btn outline small" data-act="editTeam" data-i="${i}" data-which="start">出発地点を変える</button>
         <button class="btn outline small" data-act="editTeam" data-i="${i}" data-which="end">終点を変える</button>
-        ${tp.start || tp.end || tp.mode ? `<button class="btn outline small" data-act="resetTeam" data-i="${i}">共通に戻す</button>` : ""}
+        ${teamChanged(tp) ? `<button class="btn outline small" data-act="resetTeam" data-i="${i}">共通に戻す</button>` : ""}
       </div>
       ${editor}
     </li>`;
   });
   return `
     <div class="teamplaces">
-      <p class="hint">班ごとに出発地点・終点・移動手段を変えられます。変えない班は、上の出発地点・終わる場所・移動手段と同じです。</p>
+      <p class="hint">班ごとに出発地点・終点・移動手段・雪道の慣れを変えられます。変えない班は、上の出発地点・終わる場所・移動手段・雪道の慣れと同じです。</p>
       <ul>${rows.join("")}</ul>
     </div>`;
 }
@@ -369,17 +393,17 @@ function renderPlan(v) {
       <h2>${k > 1 ? `${total}か所を${k}班に分けました` : `${total}か所を回るルート`}</h2>
       <p>道のり ${formatRoadKm(dist, f)}（${mixedModes(plan) ? "移動手段は班ごと" : MODES[routeMode(plan, plan.routes[0])]?.label}・1か所${plan.workMin}分）${placesVary(plan) ? "・班ごとの出発地点・終点" : plan.returnToStart ? "・出発地点に戻る" : plan.end ? `・${esc(plan.end.label || "終点")}で終わる` : "・最後の掲示場で終わる"}</p>
       ${gain > 0.001 ? `<p class="good">一覧の順に回るより <b>${Math.round(gain * 100)}%</b> 短くなりました（${formatRoadKm(plan.baseline, f)} → ${formatRoadKm(plan.routes[0].distance, f)}）</p>` : ""}
-      <p class="hint">${how}${snowNote(plan)}時間は、${[...new Set(plan.routes.map((r) => routeMode(plan, r)))].map((m) => `${MODES[m]?.label}${Math.round(MODES[m]?.kmh * snowSpeed(planSnow(plan)) * 10) / 10}km/h`).join("・")} と作業時間から出した目安です。</p>
+      <p class="hint">${how}${snowNote(plan)}時間は、${speedText(plan)} と作業時間から出した目安です。</p>
       ${far}${farStart}
     </section>
     <ul class="teams">
       ${plan.routes.map((r, i) => {
         const left = remaining(r.numbers, state.done).length;
-        const min = estimateMinutes(r.distance, r.fromHere ? left : r.numbers.length, routeMode(plan, r), plan.workMin, f, planSnow(plan));
+        const min = estimateMinutes(r.distance, r.fromHere ? left : r.numbers.length, routeMode(plan, r), plan.workMin, f, routeSnow(plan, r));
         const first = boards.get(r.numbers[0]);
         return `<li><button class="team" data-act="team" data-i="${i}" style="--c:${teamColor(i)}">
           <span class="dot"></span>
-          <span class="tmain"><b>${teamName(i, k)}</b>${mixedModes(plan) ? `<span class="mode-tag">${MODES[routeMode(plan, r)]?.label}</span>` : ""}　${r.numbers.length}か所・${r.fromHere ? "残り" : ""}${formatRoadKm(r.distance, f)}・${formatDuration(min)}
+          <span class="tmain"><b>${teamName(i, k)}</b>${mixedModes(plan) ? `<span class="mode-tag">${MODES[routeMode(plan, r)]?.label}</span>` : ""}${mixedSnow(plan) ? `<span class="mode-tag">雪道${SNOW_LEVELS[routeSnow(plan, r)]?.label}</span>` : ""}　${r.numbers.length}か所・${r.fromHere ? "残り" : ""}${formatRoadKm(r.distance, f)}・${formatDuration(min)}
             <small>${left ? `残り${left}か所` : "すべて貼り終えました"}${first ? `・最初は ${esc(first.number)} ${esc(first.name)}` : ""}</small>
             ${placesVary(plan) && r.start ? `<small>${esc(r.start.label || "出発地点")} → ${r.end ? (samePoint(r.start, r.end) ? "出発地点に戻る" : esc(r.end.label || "終点")) : "どこで終えてもよい"}</small>` : ""}</span>
           <span class="chev" aria-hidden="true">›</span></button></li>`;
@@ -405,7 +429,7 @@ function renderTeam(v) {
   const batch = rest.slice(0, C.MAX_WAYPOINTS + 1);
   const f = factorOf(plan);
   const mode = routeMode(plan, r);
-  const min = estimateMinutes(r.distance, r.fromHere ? rest.length : r.numbers.length, mode, plan.workMin, f, planSnow(plan));
+  const min = estimateMinutes(r.distance, r.fromHere ? rest.length : r.numbers.length, mode, plan.workMin, f, routeSnow(plan, r));
   const end = routeEnd(plan, r);
   v.innerHTML = `
     <section class="card next" style="--c:${teamColor(i)}">
@@ -610,7 +634,7 @@ async function solveAll() {
       startUnsnapped: !!result.startUnsnapped,
       routes: result.routes.map((r, i) => ({
         numbers: r.order.map((j) => stops[j].number), distance: r.distance, path: r.path || null,
-        ...(depots ? { start: depots[i].start, end: depots[i].end, mode: depots[i].mode } : {}),
+        ...(depots ? { start: depots[i].start, end: depots[i].end, mode: depots[i].mode, snow: depots[i].snow } : {}),
       })),
     };
     state.team = 0;
@@ -641,7 +665,7 @@ async function replanTeam() {
   setBusy(BUSY_TEXT);
   try {
     const end = routeEnd(plan, r);
-    const result = await solveWithFallback({ start: here, stops: rest, mode: routeMode(plan, r), snow: planSnow(plan), roads: plan.roads, options: { end, timeLimitMs: 2500 } });
+    const result = await solveWithFallback({ start: here, stops: rest, mode: routeMode(plan, r), snow: routeSnow(plan, r), roads: plan.roads, options: { end, timeLimitMs: 2500 } });
     const route = result.routes[0];
     const order = route.order.map((i) => rest[i]);
     const doneOnes = r.numbers.filter((n) => state.done[n]);
@@ -754,7 +778,7 @@ function teamText(i) {
     title: teamName(i, plan.routes.length),
     boards: r.numbers.map((n) => boards.get(n)).filter(Boolean),
     distance: r.distance,
-    minutes: estimateMinutes(r.distance, r.fromHere ? remaining(r.numbers, state.done).length : r.numbers.length, routeMode(plan, r), plan.workMin, factorOf(plan), planSnow(plan)),
+    minutes: estimateMinutes(r.distance, r.fromHere ? remaining(r.numbers, state.done).length : r.numbers.length, routeMode(plan, r), plan.workMin, factorOf(plan), routeSnow(plan, r)),
     done: state.done,
     factor: factorOf(plan),
   });
@@ -862,6 +886,13 @@ $("#view").addEventListener("change", (e) => {
   else if (el.name === "snow" && SNOW_LEVELS[el.value]) { s.snow = el.value; persist(); render(); return; }
   else if (el.name === "workMin") s.workMin = Math.max(0, Math.min(60, Math.round(+el.value) || 0));
   else if (el.name === "teams") s.teams = Math.max(1, Math.min(MAX_TEAMS, Math.round(+el.value) || 1));
+  else if (el.name === "teamSnow") {
+    const i = +el.dataset.i;
+    state.teamPlaces[i] = { ...state.teamPlaces[i], snow: SNOW_LEVELS[el.value] ? el.value : undefined };
+    persist();
+    render();
+    return;
+  }
   else if (el.name === "teamMode") {
     const i = +el.dataset.i;
     state.teamPlaces[i] = { ...state.teamPlaces[i], mode: el.value || undefined };

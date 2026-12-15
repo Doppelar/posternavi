@@ -48,7 +48,7 @@ export async function solve(request) {
 }
 
 /**
- * 班ごとに出発地点・終点・移動手段が違うとき。点の並びは [掲示場..., 班の出発地点・終点...]。
+ * 班ごとに出発地点・終点・移動手段・雪道の慣れが違うとき。点の並びは [掲示場..., 班の出発地点・終点...]。
  * 班の重さは時間（分）でそろえる（移動 = 距離 ÷ 速さ、作業 = options.workMin × 寄る数）。
  */
 async function solveTeams({ stops, options, roads, mode, snow = "expert" }) {
@@ -60,38 +60,41 @@ async function solveTeams({ stops, options, roads, mode, snow = "expert" }) {
     if (!indexOf.has(key)) { indexOf.set(key, pts.length); pts.push(p); }
     return indexOf.get(key);
   };
-  const teams = options.teamDepots.map((t) => ({ s: add(t.start), e: t.end ? add(t.end) : null, mode: t.mode || mode }));
+  const teams = options.teamDepots.map((t) => ({ s: add(t.start), e: t.end ? add(t.end) : null, mode: t.mode || mode, snow: t.snow || snow }));
+  const keyOf = (t) => `${t.mode}|${t.snow}`;
   const net = roads ? await loadRoads() : null;
-  // 移動手段ごとに、距離の表を1つずつ作る
+  // 移動手段と雪道の慣れの組ごとに、距離の表を1つずつ作る
   const byMode = new Map();
-  for (const m of new Set(teams.map((t) => t.mode))) {
+  for (const key of new Set(teams.map(keyOf))) {
+    const [m, sn] = key.split("|");
     if (net) {
-      const r = distanceMatrix(net, pts, m, ROAD_FACTOR, snow);
+      const r = distanceMatrix(net, pts, m, ROAD_FACTOR, sn);
       const M = pts.length;
-      byMode.set(m, {
+      byMode.set(key, {
         d: (i, j) => (i === j ? 0 : r.matrix[i * M + j]),
         len: (i, j) => (i === j ? 0 : r.lengths[i * M + j]),
         snaps: r.snaps, unsnapped: r.unsnapped,
       });
     } else {
       const d = (i, j) => distance(pts[i], pts[j]);
-      byMode.set(m, { d, len: d, snaps: null, unsnapped: [] });
+      byMode.set(key, { d, len: d, snaps: null, unsnapped: [] });
     }
   }
   const factor = net ? 1 : ROAD_FACTOR;
   const depots = teams.map((t) => ({
-    s: t.s, e: t.e, d: byMode.get(t.mode).d,
-    scale: (60 / ((MODES[t.mode]?.kmh ?? MODES.driving.kmh) * snowSpeed(snow) * 1000)) * factor, // 1m あたりの分
+    s: t.s, e: t.e, d: byMode.get(keyOf(t)).d,
+    scale: (60 / ((MODES[t.mode]?.kmh ?? MODES.driving.kmh) * snowSpeed(t.snow) * 1000)) * factor, // 1m あたりの分
   }));
   const result = planMultiDepot(n, null, depots, { ...options, stopCost: options.workMin ?? 0 });
   result.routes.forEach((r, t) => {
     r.mode = teams[t].mode;
+    r.snow = teams[t].snow;
     if (!net) return;
     const { s, e } = depots[t];
-    const { snaps, len } = byMode.get(teams[t].mode);
+    const { snaps, len } = byMode.get(keyOf(teams[t]));
     const idx = [s, ...r.order, ...(e == null ? [] : [e])];
     r.distance = idx.slice(1).reduce((sum, j, k) => sum + len(idx[k], j), 0);
-    r.path = routePath(net, idx.map((i) => pts[i]), idx.map((i) => snaps[i]), teams[t].mode, snow);
+    r.path = routePath(net, idx.map((i) => pts[i]), idx.map((i) => snaps[i]), teams[t].mode, teams[t].snow);
   });
   const unsnapped = new Set([...byMode.values()].flatMap((m) => m.unsnapped));
   result.unsnapped = [...unsnapped].filter((i) => i < n).sort((a, b) => a - b);
