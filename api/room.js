@@ -8,7 +8,7 @@
 // 共有の ID を知っている人は、ルートを見て貼った記録をつけられる（リンクを渡した人だけが使う前提）。
 // 担当者名は、管理用の鍵を知っている人だけが見たり変えたりできる。
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { neon } from "@neondatabase/serverless";
+import { neon } from "./_neon.js";
 import { ID_RE, KEY_RE, LIMITS, boardNumbers, cleanMembers, snapshotProblem } from "../js/share.js";
 
 const sql = neon(process.env.DATABASE_URL);
