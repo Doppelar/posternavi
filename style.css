@@ -398,3 +398,8 @@ input.pname { width: 100%; box-sizing: border-box; margin-top: 4px; }
 .status-teams .at-head small { margin-left: auto; }
 .status-teams .bar span { background: var(--c); }
 .btn.replan { margin: 0 0 12px; }
+
+/* 「貼った」の前に押す、その場の状況 */
+.quick { border: 0; margin: 4px 0 2px; padding: 0; }
+.quick legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.quick .chip span { padding: 8px 12px; }

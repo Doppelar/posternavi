@@ -64,6 +64,9 @@ let moveFrom = 0, moveTo = null; // 残りを付け替える班（から・へ�
 let noticeDraft = ""; // 書きかけのお知らせ
 let mapFocus = "all"; // 班の画面の地図: all = 全体、next = 次の掲示場に寄せる
 let hideDone = localStorage.getItem("pn-hide-done") === "1"; // 班の一覧で、貼り終えた掲示場を隠す
+/** その場で押す状況（見つけにくい を先頭に）。 */
+const QUICK_CONDITIONS = ["見つけにくい", ...CONDITIONS.filter((c) => c !== "見つけにくい")];
+let quick = { n: null, conds: new Set() }; // 「貼った」などの前に選んだ、その場の状況
 let projectsBack = null; // プロジェクトの画面から戻る先
 let boundary = null; // 市の境界（[[lat, lon], ...] の輪の並び）
 
@@ -579,6 +582,10 @@ function renderTeam(v) {
         ${markTag(next.number)}
         ${simple ? "" : pastLine(next.number)}
         <a class="btn big" data-start="${i}" href="${esc(navUrl(batch, mode))}" target="_blank" rel="noopener">${batch.length > 1 ? `まとめて案内（ここから${batch.length}か所）` : "Google マップで案内"}</a>
+        ${room ? `<fieldset class="quick">
+          <legend>気づいたことがあれば、先に押してください（なくてもかまいません）</legend>
+          <div class="chips">${QUICK_CONDITIONS.map((c) => `<label class="chip"><input type="checkbox" name="quick" value="${esc(c)}" ${quick.n === next.number && quick.conds.has(c) ? "checked" : ""}><span>${esc(c)}</span></label>`).join("")}</div>
+        </fieldset>` : ""}
         <div class="row">
           <button class="btn ok" data-act="done" data-n="${esc(next.number)}">貼った</button>
           <button class="btn outline" data-act="hold" data-n="${esc(next.number)}" ${q.revisit && q.held.length < 2 ? "disabled" : ""}>保留して次へ</button>
@@ -1298,6 +1305,17 @@ function renderNote(v) {
   showNotePhotos();
 }
 
+/** 「貼った」などを押す前に選んだ状況を、その掲示場の記録として送る。 */
+function sendQuick(n) {
+  const conds = quick.n === n ? [...quick.conds] : [];
+  quick = { n: null, conds: new Set() };
+  const room = state.room;
+  if (!room || !conds.length) return;
+  sendNote(room.id, n, sharedTeamOf(n), { conditions: conds, difficulty: null, note: "" }, [])
+    .then(() => loadHistory(true))
+    .catch(() => toast("状況の記録を送れませんでした。あとで一覧の「記録」から入れてください。"));
+}
+
 async function saveNote(form) {
   const room = state.room;
   const n = form.dataset.n;
@@ -1947,7 +1965,7 @@ const actions = {
     catch (err) { toast(`消せませんでした（${err.message}）`); }
   },
   copyLink: (el) => copyText(linkMessage(el.dataset.kind, +el.dataset.i || 0), el.dataset.kind === "admin" ? "管理用のURL" : "URL"),
-  hold: (el) => { setMark(el.dataset.n, "hold"); reporting = null; toast("保留にしました。最後にもう一度案内します。"); render(); window.scrollTo(0, 0); },
+  hold: (el) => { sendQuick(el.dataset.n); setMark(el.dataset.n, "hold"); reporting = null; toast("保留にしました。最後にもう一度案内します。"); render(); window.scrollTo(0, 0); },
   report: (el) => { reporting = el.dataset.n; render(); },
   cancelReport: () => { reporting = null; render(); },
   unmark: (el) => { setMark(el.dataset.n, null); render(); },
@@ -1993,7 +2011,7 @@ const actions = {
   setup: () => go("setup"),
   toNext: () => { mapFocus = "next"; window.scrollTo({ top: 0, behavior: "smooth" }); updateMap(); },
   team: (el) => { state.team = +el.dataset.i; persist(); go("team"); },
-  done: (el) => { setDone(el.dataset.n, true); reporting = null; render(); window.scrollTo(0, 0); },
+  done: (el) => { sendQuick(el.dataset.n); setDone(el.dataset.n, true); reporting = null; render(); window.scrollTo(0, 0); },
   replan: replanTeam,
   share: () => shareText(teamText(state.team)),
   shareAll: () => shareText(state.plan.routes.map((_, i) => teamText(i)).join("\n\n")),
@@ -2057,6 +2075,12 @@ $("#view").addEventListener("click", (e) => {
 
 $("#view").addEventListener("change", async (e) => {
   const el = e.target;
+  if (el.name === "quick") {
+    const n = document.querySelector(".card.next [data-act=done]")?.dataset.n;
+    if (quick.n !== n) quick = { n, conds: new Set() };
+    if (el.checked) quick.conds.add(el.value); else quick.conds.delete(el.value);
+    return;
+  }
   if (el.name === "hideDone") {
     hideDone = el.value === "1";
     localStorage.setItem("pn-hide-done", hideDone ? "1" : "0");
@@ -2156,6 +2180,7 @@ $("#view").addEventListener("submit", (e) => {
     const f = e.target;
     const reason = f.reason.value || "";
     const extra = f.note.value.trim();
+    sendQuick(f.dataset.n);
     setMark(f.dataset.n, "missing", extra ? `${reason}（${extra}）` : reason);
     reporting = null;
     toast("見つからないと報告しました。次の掲示場へ進みます。");
