@@ -88,3 +88,19 @@ test("同じ共有でも、管理用と班員用は別のプロジェクトと�
   S.deleteProject(member);
   assert.equal(S.projectOfRoom("r1", false), null);
 });
+
+test("管理用の鍵を持つプロジェクトを探す（同じ共有のものを先に）", () => {
+  S.loadIndex();
+  S.save({ ...sample("A"), room: { id: "r1", name: "a", adminKey: "k".repeat(32) } });
+  const a1 = S.currentProject().id;
+  S.createProject("b");
+  S.save({ ...sample("B"), room: { id: "r2", name: "b", adminKey: "j".repeat(32) } });
+  const a2 = S.currentProject().id;
+  S.createProject("班員");
+  S.save({ ...sample("B"), room: { id: "r2", name: "b", adminKey: null } });
+  assert.equal(S.adminProject("r2").id, a2);
+  assert.equal(S.adminProject("r1").id, a1);
+  assert.ok(S.adminProject("r9"));
+  S.deleteProject(a1); S.deleteProject(a2);
+  assert.equal(S.adminProject("r2"), null);
+});

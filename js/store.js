@@ -129,6 +129,14 @@ export function deleteProject(id) {
   writeIndex(index);
 }
 
+/** 管理用の鍵を持つプロジェクト（この端末で、管理する人として開いたもの）。roomId があれば、その共有のものを先に返す。 */
+export function adminProject(roomId = null) {
+  const admins = loadIndex().items
+    .map((p) => ({ p, room: readJson(dataKey(p.id))?.room }))
+    .filter((x) => x.room?.id && x.room.adminKey);
+  return (admins.find((x) => x.room.id === roomId) || admins[0])?.p || null;
+}
+
 /**
  * 共有のルーム id から、それを開いているプロジェクトを探す。
  * admin が true なら管理用の鍵を持つもの、false なら班員として開いたものだけ（同じ端末で両方を別々に持てる）。
