@@ -37,6 +37,8 @@ const state = {
   team: saved.team || 0,
   // 進捗の共有 { id, adminKey（管理用のリンクで開いたときだけ）, name, updatedAt, members（管理用のみ。班→[名前…]）, leaders（班→運転手の名前。全員）, by（番号→班） }
   room: saved.room || null,
+  // 「これまでの記録」に使う、前の選挙の共有（ルームの id の並び）。プロジェクトごとに選ぶ。共有中は班員にも同じものを使う
+  history: Array.isArray(saved.history) ? saved.history : [],
 };
 /** 共有中に、まだサーバーへ届いていない記録（番号 → { kind: "done", on } か { kind: "mark", status, note }）。 */
 const pending = {};
@@ -151,8 +153,8 @@ const placesVary = (plan) => plan.routes.some((r) => {
 const mixedModes = (plan) => new Set(plan.routes.map((r) => routeMode(plan, r))).size > 1;
 
 function persist() {
-  const { list, start, end, teamPlaces, settings, plan, done, marks, team, room } = state;
-  if (!save({ list, start, end, teamPlaces, settings, plan, done, marks, team, room })) toast("この端末に保存できませんでした。容量がいっぱいの可能性があります。");
+  const { list, start, end, teamPlaces, settings, plan, done, marks, team, room, history } = state;
+  if (!save({ list, start, end, teamPlaces, settings, plan, done, marks, team, room, history })) toast("この端末に保存できませんでした。容量がいっぱいの可能性があります。");
 }
 
 function toast(text) {
@@ -355,6 +357,22 @@ function reopen() {
   location.reload();
 }
 
+/** 「これまでの記録」に使う前の選挙を、このプロジェクトで選ぶ。選べるのは、この端末にあって共有したことのあるプロジェクト。 */
+function historyCard() {
+  const index = loadIndex();
+  const seen = new Set([state.room?.id].filter(Boolean));
+  const others = index.items.filter((p) => p.id !== index.current && p.roomId && !seen.has(p.roomId) && seen.add(p.roomId));
+  const known = new Set(others.map((p) => p.roomId));
+  const unknown = state.history.filter((r) => !known.has(r)).length;
+  return `<section class="card">
+      <h2>これまでの記録</h2>
+      <p class="hint">班の画面の「参考」や「前回までの実績」、記録の画面の「これまでの記録」に、どの選挙の記録を出すかを選びます。このプロジェクトで入れた記録は、いつも出ます。</p>
+      ${others.length ? `<p class="label">参考にする前の選挙</p>${others.map((p) => `<label class="check"><input type="checkbox" name="historyRoom" value="${esc(p.roomId)}" ${state.history.includes(p.roomId) ? "checked" : ""}> ${esc(p.name)}<small class="muted">（${fmtDate(p.updatedAt)}）</small></label>`).join("")}`
+        : `<p class="muted small">前の選挙のプロジェクト（班のURLを発行したもの）がこの端末にあると、ここで選べます。今はこのプロジェクトの記録だけを出します。</p>`}
+      ${unknown ? `<p class="small muted">この端末にないプロジェクトの記録も ${unknown}件 選ばれています（班のURLから開いたため）。</p>` : ""}
+    </section>`;
+}
+
 function renderSetup(v) {
   setHeader("ポスターナビ 小諸市", state.plan ? "plan" : null);
   const { list, start, settings } = state;
@@ -425,6 +443,7 @@ function renderSetup(v) {
       ${ready ? "" : `<p class="hint center">${[list?.boards.length ? "" : "掲示場の一覧", start ? "" : "出発地点", endReady ? "" : "終点"].filter(Boolean).join("・")}を決めると、探せます。</p>`}
     </div>
 
+    ${historyCard()}
     <details class="card manage">
       <summary>データの管理</summary>
       <div class="row">
@@ -1083,7 +1102,7 @@ function applyServerDone(done, by, marks) {
   return changed;
 }
 
-const snapshotOf = () => ({ list: state.list, plan: state.plan });
+const snapshotOf = () => ({ list: state.list, plan: state.plan, history: state.history });
 
 /** 出発の時刻と、掲示場ごとのかかった時間を取り込む（変わったら true）。 */
 function applyTiming(res) {
@@ -1111,7 +1130,7 @@ async function loadHistory(force = false) {
   if (!boards?.length || (!force && Date.now() - (loadHistory.at || 0) < 60_000)) return;
   loadHistory.at = Date.now();
   try {
-    const res = await fetchHistory(boards.map(placeKey), state.room?.id);
+    const res = await fetchHistory(boards.map(placeKey), state.room?.id, state.history);
     const changed = JSON.stringify(res.history) !== JSON.stringify(records);
     records = res.history || {};
     const typing = document.activeElement?.matches?.("input, textarea") || reporting;
@@ -1397,6 +1416,7 @@ async function joinFromHash() {
     if (link.adminKey && !data.admin) toast("管理用の鍵が合わないので、班員として開きました。");
     state.list = data.snapshot.list;
     state.plan = data.snapshot.plan;
+    state.history = Array.isArray(data.snapshot.history) ? data.snapshot.history : [];
     state.room = { id: link.id, adminKey: data.admin ? link.adminKey : null, name: data.name, updatedAt: data.updatedAt, members: data.members || {}, leaders: data.leaders || {}, by: data.by || {} };
     state.done = data.done;
     state.marks = data.marks || {};
@@ -1431,6 +1451,8 @@ async function pollRoom(force = false) {
       const full = await fetchRoom(room.id, room.adminKey);
       state.list = full.snapshot.list;
       state.plan = full.snapshot.plan;
+      state.history = Array.isArray(full.snapshot.history) ? full.snapshot.history : [];
+      loadHistory(true);
       room.updatedAt = full.updatedAt;
       if (state.team >= state.plan.routes.length) state.team = 0;
       changed = true;
@@ -2081,6 +2103,13 @@ $("#view").addEventListener("change", async (e) => {
     const n = document.querySelector(".card.next [data-act=done]")?.dataset.n;
     if (quick.n !== n) quick = { n, conds: new Set() };
     if (el.checked) quick.conds.add(el.value); else quick.conds.delete(el.value);
+    return;
+  }
+  if (el.name === "historyRoom") {
+    state.history = el.checked ? [...new Set([...state.history, el.value])] : state.history.filter((r) => r !== el.value);
+    persist();
+    loadHistory(true);
+    if (state.room?.adminKey) pushSnapshot(); // 班員の画面も同じ記録を出す
     return;
   }
   if (el.name === "hideDone") {

@@ -78,15 +78,21 @@ async function markStart(id, team, starts, at = Date.now()) {
 }
 
 /** 場所ごとの記録（新しい順に5件・写真の ID つき）と、前回までのかかった時間（この共有のものは除く）。 */
-async function historyOf(places, roomId) {
+/**
+ * 掲示場の位置ごとの「これまでの記録」。プロジェクトで選んだ前の選挙（include の共有）と、今の共有（roomId）の分だけを返す。
+ * かかった時間の平均は、前の選挙の分だけから出す。
+ */
+async function historyOf(places, roomId, include = []) {
   const out = {};
-  if (!places.length) return out;
-  const times = await sql`SELECT place, avg(interval_sec)::int AS avg, count(*)::int AS n FROM progress
-    WHERE place = ANY(${places}::text[]) AND interval_sec IS NOT NULL AND status = 'done' AND room_id <> ${roomId || ""} GROUP BY place`;
+  const rooms = [...new Set([...(roomId ? [roomId] : []), ...include])];
+  if (!places.length || !rooms.length) return out;
+  const past = include.filter((r) => r !== roomId);
+  const times = past.length ? await sql`SELECT place, avg(interval_sec)::int AS avg, count(*)::int AS n FROM progress
+    WHERE place = ANY(${places}::text[]) AND interval_sec IS NOT NULL AND status = 'done' AND room_id = ANY(${past}::text[]) GROUP BY place` : [];
   for (const t of times) out[t.place] = { avgSec: t.avg, n: t.n, notes: [] };
   const notes = await sql`SELECT n.id, n.place, n.number, n.team, n.conditions, n.difficulty, n.note, n.created_at, n.room_id,
       coalesce((SELECT json_agg(p.id ORDER BY p.created_at) FROM board_photos p WHERE p.note_id = n.id), '[]') AS photos
-    FROM (SELECT *, row_number() OVER (PARTITION BY place ORDER BY created_at DESC) AS k FROM board_notes WHERE place = ANY(${places}::text[])) n
+    FROM (SELECT *, row_number() OVER (PARTITION BY place ORDER BY created_at DESC) AS k FROM board_notes WHERE place = ANY(${places}::text[]) AND room_id = ANY(${rooms}::text[])) n
     WHERE n.k <= 5 ORDER BY n.created_at DESC`;
   for (const n of notes) {
     (out[n.place] ??= { avgSec: null, n: 0, notes: [] }).notes.push({
@@ -131,7 +137,8 @@ async function postRoom(req, res) {
   }
   if (action === "history") {
     const places = (Array.isArray(body.places) ? body.places : []).map(String).filter((p) => /^-?\d+\.\d{4},-?\d+\.\d{4}$/.test(p)).slice(0, LIMITS.boards);
-    return send(res, 200, { history: await historyOf(places, ID_RE.test(String(body.room || "")) ? String(body.room) : null) });
+    const include = (Array.isArray(body.include) ? body.include : []).map(String).filter((r) => ID_RE.test(r)).slice(0, 20);
+    return send(res, 200, { history: await historyOf(places, ID_RE.test(String(body.room || "")) ? String(body.room) : null, include) });
   }
   const id = String(body.id || "");
   if (!ID_RE.test(id)) return send(res, 400, { error: "共有の ID が正しくありません" });
