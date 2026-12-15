@@ -239,7 +239,7 @@ button.go { text-decoration: underline; }
 /* ---------- 印刷・PDF（A4 縦・1班ずつ） ---------- */
 body[data-view="print"] main { max-width: none; }
 .print-pages { overflow-x: auto; }
-.ppage { width: 190mm; margin: 0 auto 16px; background: #fff; color: #000; padding: 6mm; border: 1px solid var(--line); font-size: 11.5pt; line-height: 1.45; }
+.ppage { position: relative; width: 190mm; margin: 0 auto 16px; background: #fff; color: #000; padding: 6mm; border: 1px solid var(--line); font-size: 11.5pt; line-height: 1.45; }
 .phead h1 { margin: 0 0 2mm; font-size: 20pt; display: flex; align-items: baseline; gap: 3mm; flex-wrap: wrap; }
 .phead h1 small { font-size: 11pt; font-weight: 400; color: #333; }
 .pdot { width: 5mm; height: 5mm; border-radius: 50%; background: var(--c); display: inline-block; align-self: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -270,7 +270,38 @@ body[data-view="print"] main { max-width: none; }
   main { padding: 0 !important; margin: 0 !important; max-width: none !important; }
   .print-pages { overflow: visible; }
   .ppage { border: 0; margin: 0; padding: 0; width: auto; }
+  .ppage .pqr { top: 0; right: 0; }
   .ppage + .ppage { break-before: page; page-break-before: always; }
   .leaflet-control-container .leaflet-top { display: none; }
 }
 .links .crew { margin: 2px 0 0 20px; font-size: 14px; color: var(--brand); font-weight: 700; }
+
+/* 全班へのお知らせ */
+.notice { border: 2px solid #F9A825; background: #FFF8E1; position: relative; }
+.notice .label { margin: 0; font-size: 13px; font-weight: 700; color: #8D6E00; }
+.notice .go { position: absolute; top: 8px; right: 8px; }
+.ntext { white-space: pre-wrap; font-size: 1.05rem; font-weight: 700; margin: 4px 0; }
+.notice-now { background: #FFF8E1; border-left: 4px solid #F9A825; padding: 6px 10px; }
+textarea[name=noticeText] { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #C5D0DC; border-radius: 8px; font: inherit; }
+/* 紙の結果をまとめて入れる */
+.bulk-head { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 8px; }
+.bulk-head label, .bulk-more label { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 14px; font-weight: 700; color: var(--muted); }
+.bulk input[type=date], .bulk input[type=time], .bulk select, .bulk-more input[name^=memo] { padding: 6px 8px; border: 1px solid #C5D0DC; border-radius: 8px; font: inherit; font-size: 1rem; background: #fff; }
+.bulk-rows { list-style: none; margin: 8px 0; padding: 0; }
+.bulk-rows > li { border-left: 4px solid var(--c); padding: 8px 0 10px 10px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
+.bname { margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+.bname .num { flex: none; display: inline-grid; place-items: center; min-width: 26px; height: 26px; border-radius: 13px; background: var(--c); color: #fff; font-size: 13px; font-weight: 700; }
+.seg.bseg span { padding: 8px 0; font-size: 14px; }
+.bulk-more { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 6px; align-items: center; }
+.bulk-more input[name^=memo] { flex: 1 1 100%; min-width: 0; box-sizing: border-box; }
+.bulk .btn.wide { margin-top: 8px; }
+/* 付け替え */
+.move-list { list-style: none; margin: 6px 0; padding: 0; }
+.move-list .check { margin: 4px 0; flex-wrap: wrap; }
+/* QR コード */
+.qrcode { display: block; width: 180px; max-width: 70%; margin: 8px auto; }
+.qrcode svg { display: block; width: 100%; height: auto; }
+.links details.qr summary { cursor: pointer; color: var(--brand); font-weight: 700; margin-top: 6px; }
+.pqr { position: absolute; top: 6mm; right: 6mm; width: 30mm; text-align: center; font-size: 7.5pt; line-height: 1.3; }
+.pqr .qrcode { width: 26mm; max-width: none; margin: 0 auto 1mm; }
+.has-qr .phead { padding-right: 33mm; }

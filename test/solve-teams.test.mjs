@@ -28,3 +28,15 @@ test("班ごとの雪道の慣れでルートを解き、班ごとに慣れを�
     if (r.order.length) assert.ok(r.distance > 0);
   }
 });
+
+test("担当量が「少なめ」の班は、「多め」の班より掲示場が少ない", async () => {
+  const loads = ["light", "normal", "heavy"];
+  const result = await solve({
+    start: station, stops: boards.slice(0, 60), mode: "driving", snow: "expert", roads: true,
+    options: { workMin: 3, timeLimitMs: 600, teamDepots: loads.map((load) => ({ start: station, end: station, mode: "driving", load })) },
+  });
+  const counts = result.routes.map((r) => r.order.length);
+  assert.deepEqual(result.routes.map((r) => r.load), loads);
+  assert.equal(counts.reduce((a, b) => a + b, 0), 60);
+  assert.ok(counts[0] < counts[2], `少なめ ${counts[0]}・多め ${counts[2]}`);
+});

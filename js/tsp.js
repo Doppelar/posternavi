@@ -410,7 +410,7 @@ function solveTeamOrder(d, s, e, stops, options) {
  * n: 掲示場の数。d(i, j): 点 i → j の距離（0..n-1 が掲示場、n 以降が班の出発地点・終点）。
  * depots: 班ごとの { s, e, d, scale }（s・e は点の添字。e が null ならどこで終えてもよい）。
  *   d があれば、その班はその距離を使う（班ごとに移動手段が違うとき）。
- *   scale は距離を重さ（時間など）に換える係数（既定 1）。
+ *   scale は距離を重さ（時間など）に換える係数（既定 1）。stopCost は班ごとの1か所あたりの重さ（なければ options.stopCost）。
  * いちばん重い班（scale × 移動 + stopCost × 寄る数）ができるだけ軽くなるように分ける。
  *  1. 今いちばん軽い班が、自分のルートにいちばん安く足せる掲示場を取る、を繰り返す
  *  2. 班ごとに順番を縮める
@@ -423,6 +423,7 @@ export function planMultiDepot(n, d, depots, options = {}) {
   const deadline = now() + timeLimitMs;
   const dist = depots.map((dep) => dep.d || d);
   const scale = depots.map((dep) => dep.scale ?? 1);
+  const stop = depots.map((dep) => dep.stopCost ?? stopCost);
   const travel = (t, order) => {
     if (!order.length) return 0;
     const { s, e } = depots[t];
@@ -431,7 +432,7 @@ export function planMultiDepot(n, d, depots, options = {}) {
     for (let i = 1; i < order.length; i++) c += dd(order[i - 1], order[i]);
     return c + (e == null ? 0 : dd(order[order.length - 1], e));
   };
-  const weight = (t, order) => scale[t] * travel(t, order) + stopCost * order.length;
+  const weight = (t, order) => scale[t] * travel(t, order) + stop[t] * order.length;
   // 班 t の順 order の位置 p（0..length）に v を入れたときに増える距離
   const insertCost = (t, order, v, p) => {
     const { s, e } = depots[t];
@@ -463,7 +464,7 @@ export function planMultiDepot(n, d, depots, options = {}) {
       if (!ins || b.cost < ins.cost) { ins = b; pick = v; }
     }
     routes[t].splice(ins.pos, 0, pick);
-    load[t] += scale[t] * ins.cost + stopCost;
+    load[t] += scale[t] * ins.cost + stop[t];
     left.delete(pick);
   }
 
@@ -485,7 +486,7 @@ export function planMultiDepot(n, d, depots, options = {}) {
       for (let t = 0; t < k; t++) {
         if (t === L) continue;
         const b = bestInsert(t, routes[t], v);
-        const wt = w[t] + scale[t] * b.cost + stopCost;
+        const wt = w[t] + scale[t] * b.cost + stop[t];
         const worst = Math.max(wl, wt);
         if (worst < w[L] - EPS && (!best || worst < best.worst)) best = { worst, v, p, t, pos: b.pos };
       }

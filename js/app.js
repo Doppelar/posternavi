@@ -3,11 +3,13 @@ import * as C from "./core.js";
 import { addressSearchUrl, parseAddressResults, searchPlaces } from "./places.js";
 import { insidePolygon } from "./roads.js";
 import {
-  MAX_TEAMS, MODES, ROAD_FACTOR, estimateMinutes, formatDuration, formatRoadKm, remaining, routeText,
+  LOADS, MAX_TEAMS, MODES, ROAD_FACTOR, estimateMinutes, formatDuration, formatRoadKm, remaining, routeText,
   DEFAULT_SNOW, SNOW_LEVELS, snowSpeed, stopCostMeters, teamColor, teamName,
 } from "./plan.js";
 import { clear, load, save } from "./store.js";
-import { createRoom, deleteNote, fetchHistory, fetchRoom, replaceSnapshot, saveMembers, sendDone, sendMark, sendNote, sendStart } from "./room.js";
+import { createRoom, deleteNote, fetchHistory, fetchRoom, replaceSnapshot, saveMembers, sendDone, sendMark, sendNote, sendNotice, sendResults, sendStart } from "./room.js";
+import { qrSvg } from "./qr.js";
+import { NOTICE_MAX, clockToMs, moveBoards } from "./share.js";
 import { crewText, roleLabel } from "./share.js";
 import { CONDITIONS, DIFFICULTY, PHOTO_LIMITS, fmtDifficulty, fmtMinutes, historyEstimate, placeKey } from "./share.js";
 import { MARKS, MISSING_REASONS, batchFrom, cleanNote, leadersOf, lineShareUrl, memberList, parseShareHash, routeQueue, shareUrl, teamLabel, teamProgress, teamUrl } from "./share.js";
@@ -54,6 +56,9 @@ let notePhotos = []; // 選んだ写真（縮めたもの）[{ mime, data, url }
 let records = {}; // 場所 → { avgSec, n, notes }（サーバーから。前回までの実績と記録）
 let reporting = null; // 「見つからない」の理由を入れている掲示場の番号
 let editingTeam = null; // 出発地点・終点を変えている班 { i, which }
+let bulkTeam = 0; // 紙の結果を入れている班
+let moveFrom = 0, moveTo = null; // 残りを付け替える班（から・へ）
+let noticeDraft = ""; // 書きかけのお知らせ
 let boundary = null; // 市の境界（[[lat, lon], ...] の輪の並び）
 
 /** 市の中か（境界を読めていないときは中として扱う）。 */
@@ -93,10 +98,10 @@ function teamDepot(i) {
   const { settings } = state;
   const start = tp.start || state.start;
   const end = tp.end || (settings.returnToStart ? start : settings.endFixed ? state.end : null);
-  return { start, end, mode: tp.mode || settings.mode, snow: tp.snow || settings.snow };
+  return { start, end, mode: tp.mode || settings.mode, snow: tp.snow || settings.snow, load: tp.load || "normal" };
 }
-/** 班ごとに変えた設定があるか（出発地点・終点・移動手段・雪道の慣れ）。 */
-const teamChanged = (tp) => !!(tp?.start || tp?.end || tp?.mode || tp?.snow);
+/** 班ごとに変えた設定があるか（出発地点・終点・移動手段・雪道の慣れ・担当量）。 */
+const teamChanged = (tp) => !!(tp?.start || tp?.end || tp?.mode || tp?.snow || (tp?.load && tp.load !== "normal"));
 const hasTeamPlaces = (teams) => state.teamPlaces.slice(0, teams).some(teamChanged);
 /** 班のルートの移動手段（班ごとに決めていなければ共通のもの）。 */
 const routeMode = (plan, r) => r.mode || plan.mode;
@@ -180,7 +185,7 @@ function render() {
   printMaps.forEach((m) => m.remove());
   printMaps = [];
   const v = $("#view");
-  ({ setup: renderSetup, import: renderImport, plan: renderPlan, team: renderTeam, pick: renderPick, admin: renderAdmin, links: renderLinks, note: renderNote, print: renderPrint })[view](v);
+  ({ setup: renderSetup, import: renderImport, plan: renderPlan, team: renderTeam, pick: renderPick, admin: renderAdmin, links: renderLinks, note: renderNote, print: renderPrint, bulk: renderBulk, move: renderMove })[view](v);
   updateMap();
   if (["plan", "team", "note", "admin"].includes(view)) loadHistory();
 }
@@ -271,6 +276,11 @@ function teamPlacesCard() {
           ${Object.entries(SNOW_LEVELS).map(([k, s]) => `<option value="${k}" ${tp.snow === k ? "selected" : ""}>${s.label}</option>`).join("")}
         </select>
       </label>
+      <label class="tp-line tp-mode">担当量
+        <select name="teamLoad" data-i="${i}">
+          ${Object.entries(LOADS).map(([k, l]) => `<option value="${k}" ${(tp.load || "normal") === k ? "selected" : ""}>${l.label}${k === "light" ? "（高齢の方など）" : k === "heavy" ? "（慣れた班）" : ""}</option>`).join("")}
+        </select>
+      </label>
       <div class="row">
         <button class="btn outline small" data-act="editTeam" data-i="${i}" data-which="start">出発地点を変える</button>
         <button class="btn outline small" data-act="editTeam" data-i="${i}" data-which="end">終点を変える</button>
@@ -281,7 +291,7 @@ function teamPlacesCard() {
   });
   return `
     <div class="teamplaces">
-      <p class="hint">班ごとに出発地点・終点・移動手段・雪道の慣れを変えられます。変えない班は、上の出発地点・終わる場所・移動手段・雪道の慣れと同じです。</p>
+      <p class="hint">班ごとに出発地点・終点・移動手段・雪道の慣れ・担当量を変えられます。変えない班は、上の出発地点・終わる場所・移動手段・雪道の慣れと同じで、担当量は普通です。担当量が「少なめ」の班には、掲示場を少なく割り当てます。</p>
       <ul>${rows.join("")}</ul>
     </div>`;
 }
@@ -411,7 +421,7 @@ function renderPlan(v) {
     ? `<p class="warn">道から400m以上離れていた掲示場（${plan.unsnapped.slice(0, 10).map(esc).join("、")}${plan.unsnapped.length > 10 ? " ほか" : ""}）は、直線距離×${ROAD_FACTOR}で見積もりました。緯度・経度を確かめてください。</p>`
     : "";
   const farStart = plan.startUnsnapped ? `<p class="warn">出発地点が道から400m以上離れているため、出発地点からの距離は直線で見積もりました。</p>` : "";
-  v.innerHTML = `
+  v.innerHTML = `${noticeBanner()}
     <section class="card">
       <h2>${k > 1 ? `${total}か所を${k}班に分けました` : `${total}か所を回るルート`}</h2>
       <p>道のり ${formatRoadKm(dist, f)}（${mixedModes(plan) ? "移動手段は班ごと" : MODES[routeMode(plan, plan.routes[0])]?.label}・1か所${plan.workMin}分）${placesVary(plan) ? "・班ごとの出発地点・終点" : plan.returnToStart ? "・出発地点に戻る" : plan.end ? `・${esc(plan.end.label || "終点")}で終わる` : "・最後の掲示場で終わる"}</p>
@@ -426,7 +436,7 @@ function renderPlan(v) {
         const first = boards.get(r.numbers[0]);
         return `<li><button class="team" data-act="team" data-i="${i}" style="--c:${teamColor(i)}">
           <span class="dot"></span>
-          <span class="tmain"><b>${esc(teamTitle(i, k))}</b>${membersText(i) ? `<span class="mode-tag">${esc(membersText(i))}</span>` : ""}${mixedModes(plan) ? `<span class="mode-tag">${MODES[routeMode(plan, r)]?.label}</span>` : ""}${mixedSnow(plan) ? `<span class="mode-tag">雪道${SNOW_LEVELS[routeSnow(plan, r)]?.label}</span>` : ""}　${r.numbers.length}か所・${r.fromHere ? "残り" : ""}${formatRoadKm(r.distance, f)}・${formatDuration(min)}
+          <span class="tmain"><b>${esc(teamTitle(i, k))}</b>${membersText(i) ? `<span class="mode-tag">${esc(membersText(i))}</span>` : ""}${mixedModes(plan) ? `<span class="mode-tag">${MODES[routeMode(plan, r)]?.label}</span>` : ""}${mixedSnow(plan) ? `<span class="mode-tag">雪道${SNOW_LEVELS[routeSnow(plan, r)]?.label}</span>` : ""}${r.load && r.load !== "normal" ? `<span class="mode-tag">担当${LOADS[r.load]?.label}</span>` : ""}　${r.numbers.length}か所・${r.fromHere ? "残り" : ""}${formatRoadKm(r.distance, f)}・${formatDuration(min)}
             ${(() => { const e = historyEstimate(r.numbers.map((n) => boards.get(n)).filter(Boolean), records); return e.known ? `<small>前回までの実績から 約${fmtMinutes(e.sec)}（記録のある${e.known}か所分）</small>` : ""; })()}
             <small>${left ? `残り${left}か所` : "すべて貼り終えました"}${first ? `・最初は ${esc(first.number)} ${esc(first.name)}` : ""}</small>
             ${placesVary(plan) && r.start ? `<small>${esc(r.start.label || "出発地点")} → ${r.end ? (samePoint(r.start, r.end) ? "出発地点に戻る" : esc(r.end.label || "終点")) : "どこで終えてもよい"}</small>` : ""}</span>
@@ -486,7 +496,7 @@ function renderTeam(v) {
         <button class="btn outline" type="button" data-act="cancelReport">やめる</button>
       </div>
     </form>` : "";
-  v.innerHTML = `
+  v.innerHTML = `${noticeBanner()}
     ${room && !started && rest.length && list.length === rest.length ? `<section class="card start">
       <button class="btn big ok" data-act="startTeam" data-i="${i}">出発する</button>
       <p class="hint">押すと、かかった時間の記録を始めます（押し忘れても、最初に「貼った」を押したときから数えます）。</p>
@@ -722,7 +732,7 @@ async function solveAll() {
       startUnsnapped: !!result.startUnsnapped,
       routes: result.routes.map((r, i) => ({
         numbers: r.order.map((j) => stops[j].number), distance: r.distance, path: r.path || null,
-        ...(depots ? { start: depots[i].start, end: depots[i].end, mode: depots[i].mode, snow: depots[i].snow } : {}),
+        ...(depots ? { start: depots[i].start, end: depots[i].end, mode: depots[i].mode, snow: depots[i].snow, load: depots[i].load } : {}),
       })),
     };
     state.team = 0;
@@ -1040,7 +1050,8 @@ function renderPrint(v) {
         const min = estimateMinutes(r.distance, r.numbers.length, mode, plan.workMin, f, routeSnow(plan, r));
         const start = routeStart(plan, r), end = routeEnd(plan, r);
         const who = membersText(i) || (room?.leaders?.[i] ? `運転手 ${room.leaders[i]}` : "");
-        return `<section class="ppage" style="--c:${teamColor(i)}">
+        return `<section class="ppage${room ? " has-qr" : ""}" style="--c:${teamColor(i)}">
+          ${room ? `<div class="pqr">${qrOf(teamUrl(location.href, room.id, i))}<small>スマホで読むと<br>この班の画面が開きます</small></div>` : ""}
           <header class="phead">
             <h1><span class="pdot"></span>${esc(teamTitle(i, k))}<small>${esc(room?.name || "ポスター貼り")}</small></h1>
             <p>${who ? esc(who) : "運転手 ＿＿＿＿＿＿／貼る係 ＿＿＿＿＿＿"}　／　印刷 ${today}</p>
@@ -1123,7 +1134,7 @@ function renderNote(v) {
   const status = state.done[n]
     ? `${fmtTime(state.done[n])} に貼りました${took != null ? `（前の記録から ${fmtMinutes(took)}・移動を含む）` : ""}`
     : m ? `${MARKS[m.status]}${m.note ? `：${esc(m.note)}` : ""}` : "まだ貼っていません";
-  v.innerHTML = `
+  v.innerHTML = `${noticeBanner()}
     <section class="card" style="--c:${teamColor(Math.max(i, 0))}">
       <p class="label">${i >= 0 ? esc(teamTitle(i, k)) : ""}</p>
       <h2>${esc(n)}　${esc(b.name)}</h2>
@@ -1233,6 +1244,7 @@ async function joinFromHash() {
     state.marks = data.marks || {};
     state.room.starts = data.starts || {};
     state.room.took = data.took || {};
+    state.room.notice = data.notice || null;
     const team = link.team != null && link.team < state.plan.routes.length ? link.team : null;
     state.team = team ?? 0;
     persist();
@@ -1269,11 +1281,12 @@ async function pollRoom(force = false) {
     if (lite.members && JSON.stringify(lite.members) !== JSON.stringify(room.members)) { room.members = lite.members; changed = true; }
     if (applyServerDone(lite.done, lite.by, lite.marks)) changed = true;
     if (applyTiming(lite)) changed = true;
+    if (applyNotice(lite.notice)) changed = true;
     room.checkedAt = Date.now();
     persist();
     // 入力中（担当者名など）は描き直さない
     const typing = document.activeElement?.matches?.("input[type=text], input:not([type]), textarea") || reporting;
-    if ((changed || view === "admin") && !typing && !["note", "print"].includes(view)) render();
+    if ((changed || view === "admin") && !typing && !["note", "print", "bulk", "move"].includes(view)) render();
   } catch {
     /* 圏外などは、次の確認で取り直す */
   }
@@ -1339,6 +1352,7 @@ function renderLinks(v) {
         ${membersText(i) ? `<p class="crew">${esc(membersText(i))}</p>` : ""}
         <input class="url" readonly value="${esc(teamUrl(location.href, room.id, i))}" aria-label="${esc(teamTitle(i, k))}のURL">
         <div class="row">${sendButtons("team", i)}</div>
+        <details class="qr"><summary>QRコードを出す</summary>${qrOf(teamUrl(location.href, room.id, i))}<p class="hint">相手のスマホのカメラで読んでもらうと、この班の画面が開きます。</p></details>
       </li>`).join("")}
     </ul>
     <section class="card">
@@ -1366,8 +1380,10 @@ async function pushSnapshot() {
     room.updatedAt = data.updatedAt;
     persist();
     toast("共有のルートを新しくしました。班員の画面も15秒ほどで切り替わります。");
+    return true;
   } catch (err) {
     toast(`共有のルートを新しくできませんでした（${err.message}）`);
+    return false;
   }
 }
 
@@ -1465,6 +1481,7 @@ function renderAdmin(v) {
   v.innerHTML = `
     <section class="card">
       <h2>${esc(room.name)}</h2>
+      ${room.notice ? `<p class="small">お知らせを出しています（下の「全班へのお知らせ」）</p>` : ""}
       <p class="big-progress"><b>${done}</b> / ${total}か所 貼りました（${pct(done, total)}%）</p>
       <div class="bar"><span style="width:${pct(done, total)}%"></span></div>
       <p class="hint">15秒ごとに自動で新しくなります。${room.checkedAt ? `最終確認 ${fmtTime(room.checkedAt)}` : ""}</p>
@@ -1476,11 +1493,16 @@ function renderAdmin(v) {
           const p = prog[i];
           const rest = r.numbers.filter((n) => !state.done[n]);
           return `<li style="--c:${teamColor(i)}">
-            <div class="at-head"><span class="dot"></span><b>${esc(teamTitle(i, k))}</b></div>
+            <div class="at-head"><span class="dot"></span><b>${esc(teamTitle(i, k))}</b><small class="muted">担当 ${r.numbers.length}か所・目安 ${formatDuration(estimateMinutes(r.distance, r.fromHere ? rest.length : r.numbers.length, routeMode(plan, r), plan.workMin, factorOf(plan), routeSnow(plan, r)))}${r.load && r.load !== "normal" ? `・${LOADS[r.load]?.label}` : ""}</small></div>
             <div class="member-inputs">${memberInputs(i, k)}</div>
             <div class="bar"><span style="width:${pct(p.done, p.total)}%"></span></div>
             ${room.starts?.[i] ? `<p class="small">出発 ${fmtTime(room.starts[i])}${p.last ? `・最後 ${fmtTime(p.last)}（${fmtMinutes((p.last - room.starts[i]) / 1000)}）` : ""}</p>` : ""}
             <p class="small">${p.done} / ${p.total}か所（${pct(p.done, p.total)}%）${p.last ? `・最後に貼ったのは ${fmtTime(p.last)}` : "・まだ貼っていません"}${p.missing ? `・<span class="mark missing">見つからない ${p.missing}</span>` : ""}${p.hold ? `・<span class="mark hold">保留 ${p.hold}</span>` : ""}</p>
+            <div class="row">
+              <button class="btn outline small" data-act="bulk" data-i="${i}">紙の結果を入れる</button>
+              ${rest.length ? `<button class="btn outline small" data-act="finishTeam" data-i="${i}">${esc(teamName(i, k))}終了</button>` : ""}
+              ${rest.length && k > 1 ? `<button class="btn outline small" data-act="move" data-i="${i}">残りをほかの班へ</button>` : ""}
+            </div>
             ${rest.length ? `<details><summary>残り${rest.length}か所</summary><ul class="rest">${rest.map((n) => `<li>${esc(n)} ${esc(boards.get(n)?.name || "")}</li>`).join("")}</ul></details>` : `<p class="small good">すべて貼り終えました</p>`}
           </li>`;
         }).join("")}
@@ -1489,11 +1511,275 @@ function renderAdmin(v) {
       <p class="hint">1人目は運転手、2人目からは貼る係です。運転手の名前は「1班（山田班）」のように班の名前に入り、班員の画面にも出ます。貼る係の名前は、管理用のリンクを持っている人だけが見られます。名前を入れると、次の人の欄が増えます（1班${MEMBERS_MAX}人まで）。</p>
     </section>
     ${reportsCard(boards, k)}
+    ${noticeCard()}
     <div class="row">
       <button class="btn" data-act="links">班ごとのURL（LINE・コピー）</button>
       <button class="btn outline" data-act="print">全班を印刷・PDF</button>
     </div>`;
 }
+
+// ---------- 全班へのお知らせ ----------
+/** 班員の画面の上に出すお知らせ（閉じたものは、新しいお知らせが来るまで出さない）。 */
+function noticeBanner() {
+  const n = state.room?.notice;
+  if (!n?.text || state.room.noticeHidden === n.at) return "";
+  return `<section class="card notice" role="status">
+    <p class="label">全班へのお知らせ（${fmtTime(n.at)}）</p>
+    <p class="ntext">${esc(n.text)}</p>
+    <button class="go" data-act="hideNotice">閉じる</button>
+  </section>`;
+}
+
+/** サーバーのお知らせを取り込む（変わったら true。新しいお知らせは知らせる）。 */
+function applyNotice(n) {
+  const room = state.room;
+  const next = n?.text ? n : null;
+  if (JSON.stringify(next) === JSON.stringify(room.notice || null)) return false;
+  const fresh = next && next.at > (room.notice?.at || 0);
+  room.notice = next;
+  if (fresh) {
+    toast(`お知らせ: ${next.text}`);
+    navigator.vibrate?.(300);
+  }
+  return true;
+}
+
+function noticeCard() {
+  const n = state.room.notice;
+  return `<section class="card">
+    <h2>全班へのお知らせ</h2>
+    ${n ? `<p class="small">今出しているお知らせ（${fmtTime(n.at)}）</p><p class="ntext notice-now">${esc(n.text)}</p>` : `<p class="hint">今はお知らせを出していません。</p>`}
+    <textarea name="noticeText" maxlength="${NOTICE_MAX}" rows="3" placeholder="例: 雪が強くなってきたので、14時で切り上げて戻ってください">${esc(noticeDraft)}</textarea>
+    <div class="row">
+      <button class="btn" data-act="sendNotice">全班に送る</button>
+      ${n ? `<button class="btn outline" data-act="clearNotice">お知らせを消す</button>` : ""}
+    </div>
+    <p class="hint">班のURLを開いているスマホの画面の上に、15秒ほどで出ます。新しいお知らせを送ると、前のお知らせと入れ替わります。紙で回っている班には、電話で伝えてください。</p>
+  </section>`;
+}
+
+async function saveNotice(text) {
+  const room = state.room;
+  if (text.trim() === "" && !room.notice) return toast("お知らせの文を入れてください。");
+  try {
+    const res = await sendNotice(room.id, room.adminKey, text);
+    room.notice = res.notice;
+    noticeDraft = "";
+    persist();
+    toast(res.notice ? "全班にお知らせを送りました。" : "お知らせを消しました。");
+  } catch (err) {
+    toast(`送れませんでした（${err.message}）`);
+  }
+  render();
+}
+
+// ---------- 紙の結果をまとめて入れる・班の終了 ----------
+const pad2 = (x) => String(x).padStart(2, "0");
+/** 時刻（ms）を「10:35」に。 */
+const clockOf = (ms) => { const d = new Date(ms); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+/** 時刻（ms）の日付を「2026-12-15」に。 */
+const dayOf = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+
+/** 管理用: 班の結果をまとめて保存する（items: [{ number, status, note, at }]）。 */
+async function saveResults(i, items, start = null) {
+  const room = state.room;
+  setBusy("保存しています…");
+  try {
+    const res = await sendResults(room.id, room.adminKey, i, items, start);
+    applyServerDone(res.done, res.by, res.marks);
+    applyTiming(res);
+    persist();
+    return true;
+  } catch (err) {
+    toast(`保存できませんでした（${err.message}）`);
+    return false;
+  } finally {
+    setBusy(null);
+  }
+}
+
+/** 班の残りを、まとめて「貼った」にする（「見つからない」はそのまま）。 */
+async function finishTeam(i) {
+  const plan = state.plan, k = plan.routes.length;
+  const r = plan.routes[i];
+  const rest = r.numbers.filter((n) => !state.done[n] && state.marks[n]?.status !== "missing");
+  const missing = r.numbers.filter((n) => !state.done[n] && state.marks[n]?.status === "missing").length;
+  if (!rest.length) return toast("残りはありません。");
+  if (!confirm(`${teamTitle(i, k)}を終了にして、残り${rest.length}か所をすべて「貼った」にします。${missing ? `「見つからない」の${missing}か所はそのままです。` : ""}\n貼れなかったところがあれば、あとで「紙の結果を入れる」で直せます。よろしいですか？`)) return;
+  if (await saveResults(i, rest.map((number) => ({ number, status: "done" })))) toast(`${teamName(i, k)}を終了にしました（${rest.length}か所を貼ったにしました）。`);
+  render();
+}
+
+function renderBulk(v) {
+  setHeader("紙の結果を入れる", "admin");
+  const room = state.room, plan = state.plan;
+  if (!room?.adminKey || !plan) { v.innerHTML = `<p class="card">管理用のリンクで開いてください。</p>`; return; }
+  const k = plan.routes.length;
+  const i = Math.min(bulkTeam, k - 1);
+  const r = plan.routes[i];
+  const boards = byNumber();
+  const list = r.numbers.map((n) => boards.get(n)).filter(Boolean);
+  const started = room.starts?.[i];
+  const rest = r.numbers.filter((n) => !state.done[n] && state.marks[n]?.status !== "missing");
+  const STATUS = [["", "未"], ["done", "貼った"], ["missing", "見つからない"], ["hold", "保留"]];
+  v.innerHTML = `
+    <section class="card">
+      <h2>紙の結果をまとめて入れる</h2>
+      <label class="field">班
+        <select name="bulkTeam">${plan.routes.map((_, j) => `<option value="${j}" ${j === i ? "selected" : ""}>${esc(teamTitle(j, k))}</option>`).join("")}</select>
+      </label>
+      <p class="hint">印刷した紙を見ながら、変わったところだけ直して「保存する」を押してください。貼った時刻は空でもかまいません（書いてあれば、次の選挙のかかった時間の参考になります）。難しさとメモは、掲示場の記録に残ります。</p>
+    </section>
+    <form class="card bulk" data-form="bulk" data-i="${i}" data-start="${started ? clockOf(started) : ""}" style="--c:${teamColor(i)}">
+      <div class="bulk-head">
+        <label>日付 <input type="date" name="day" value="${dayOf(started || Date.now())}"></label>
+        <label>出発の時刻 <input type="time" name="start" value="${started ? clockOf(started) : ""}"></label>
+      </div>
+      <div class="row"><button type="button" class="btn outline small" data-act="bulkAllDone">「未」の行をすべて「貼った」にする</button></div>
+      <ol class="bulk-rows">
+        ${list.map((b, idx) => {
+          const n = b.number, d = state.done[n], m = !d && state.marks[n];
+          const st = d ? "done" : m ? m.status : "";
+          return `<li data-n="${esc(n)}" data-was="${st}" data-at="${d ? clockOf(d) : ""}" data-note="${esc(m?.note || "")}">
+            <p class="bname"><span class="num" style="--c:${teamColor(i)}">${idx + 1}</span><b>${esc(n)}　${esc(b.name)}</b></p>
+            <div class="seg bseg" role="radiogroup" aria-label="${esc(n)}の結果">
+              ${STATUS.map(([val, t]) => `<label><input type="radio" name="st-${idx}" value="${val}" ${st === val ? "checked" : ""}><span>${t}</span></label>`).join("")}
+            </div>
+            <div class="bulk-more">
+              <label>貼った時刻 <input type="time" name="at-${idx}" value="${d ? clockOf(d) : ""}"></label>
+              <label>難しさ <select name="diff-${idx}"><option value="">―</option>${DIFFICULTY.map((t, j) => `<option value="${j + 1}">${j + 1} ${esc(t)}</option>`).join("")}</select></label>
+              <input name="memo-${idx}" maxlength="150" placeholder="メモ・見つからない理由" value="${esc(m?.note || "")}" aria-label="${esc(n)}のメモ">
+            </div>
+          </li>`;
+        }).join("")}
+      </ol>
+      <button class="btn big" type="submit">保存する</button>
+      ${rest.length ? `<button type="button" class="btn outline wide" data-act="finishTeam" data-i="${i}">${esc(teamName(i, k))}終了（残り${rest.length}か所をすべて貼ったにする）</button>` : ""}
+    </form>`;
+}
+
+async function saveBulk(f) {
+  const i = +f.dataset.i;
+  const room = state.room;
+  const day = f.day.value;
+  const items = [], notes = [];
+  f.querySelectorAll(".bulk-rows > li").forEach((li, idx) => {
+    const n = li.dataset.n;
+    const st = f.querySelector(`input[name="st-${idx}"]:checked`)?.value ?? "";
+    const at = f[`at-${idx}`].value;
+    const memo = f[`memo-${idx}`].value.trim();
+    const diff = +f[`diff-${idx}`].value || null;
+    const mark = st && st !== "done";
+    if (st !== li.dataset.was || (st === "done" && at !== li.dataset.at) || (mark && memo !== li.dataset.note)) {
+      items.push({ number: n, status: st || null, note: mark ? memo : null, at: st === "done" ? clockToMs(day, at) : null });
+    }
+    // 難しさと、貼ったところのメモは、掲示場の記録（次の選挙の参考）に残す
+    if (diff || (st === "done" && memo)) notes.push({ number: n, input: { conditions: [], difficulty: diff, note: st === "done" ? memo : "" } });
+  });
+  const start = f.start.value && f.start.value !== f.dataset.start ? clockToMs(day, f.start.value) : null;
+  if (!items.length && !notes.length && !start) return toast("変わったところがありません。");
+  if ((items.length || start) && !(await saveResults(i, items, start))) return;
+  let failed = 0;
+  for (const x of notes) {
+    try { await sendNote(room.id, x.number, i, x.input, []); } catch { failed++; }
+  }
+  toast(`${items.length}か所の結果${notes.length ? `と${notes.length - failed}件の記録` : ""}を保存しました。${failed ? `記録${failed}件は保存できませんでした。` : ""}`);
+  if (notes.length) await loadHistory(true);
+  render();
+  window.scrollTo(0, 0);
+}
+
+// ---------- 残りの掲示場をほかの班に付け替える ----------
+function renderMove(v) {
+  setHeader("残りをほかの班へ", "admin");
+  const room = state.room, plan = state.plan;
+  if (!room?.adminKey || !plan) { v.innerHTML = `<p class="card">管理用のリンクで開いてください。</p>`; return; }
+  const k = plan.routes.length;
+  if (k < 2) { v.innerHTML = `<p class="card">班が1つなので、付け替えられません。</p>`; return; }
+  const from = Math.min(moveFrom, k - 1);
+  const to = moveTo != null && moveTo !== from && moveTo < k ? moveTo : (from + 1) % k;
+  const boards = byNumber();
+  const rest = plan.routes[from].numbers.filter((n) => !state.done[n]);
+  const opts = (sel, skip) => plan.routes.map((_, j) => (j === skip ? "" : `<option value="${j}" ${j === sel ? "selected" : ""}>${esc(teamTitle(j, k))}（残り${remaining(plan.routes[j].numbers, state.done).length}か所）</option>`)).join("");
+  v.innerHTML = `
+    <section class="card">
+      <h2>残りの掲示場を、ほかの班に付け替える</h2>
+      <p class="hint">体調や雪で回れなくなった班の残りを、ほかの班に回します。付け替えたあと、両方の班の順番を、最後に貼った掲示場から計算し直します。班員の画面も15秒ほどで切り替わります。</p>
+      <label class="field">付け替える班<select name="moveFrom">${opts(from, -1)}</select></label>
+      <label class="field">受け取る班<select name="moveTo">${opts(to, from)}</select></label>
+    </section>
+    <form class="card" data-form="move" data-to="${to}">
+      ${rest.length ? `
+        <p class="label">付け替える掲示場（${esc(teamTitle(from, k))}の残り${rest.length}か所）</p>
+        <div class="row">
+          <button type="button" class="btn outline small" data-act="moveAll" data-on="1">すべて選ぶ</button>
+          <button type="button" class="btn outline small" data-act="moveAll" data-on="0">すべて外す</button>
+        </div>
+        <ul class="move-list">
+          ${rest.map((n) => {
+            const m = state.marks[n];
+            return `<li><label class="check"><input type="checkbox" name="mv" value="${esc(n)}" checked> ${esc(n)} ${esc(boards.get(n)?.name || "")}${m ? `<span class="mark ${m.status}">${MARKS[m.status]}</span>` : ""}</label></li>`;
+          }).join("")}
+        </ul>
+        <button class="btn big" type="submit">${esc(teamTitle(to, k))}に付け替える</button>`
+      : `<p>${esc(teamTitle(from, k))}の残りはありません。</p>`}
+    </form>`;
+}
+
+/** 班の順番を、最後に貼った掲示場（なければ出発地点）から計算し直す。貼ったものは前に残す。 */
+async function reorderRoute(i, numbers) {
+  const plan = state.plan, r = plan.routes[i], boards = byNumber();
+  const doneOnes = numbers.filter((n) => state.done[n]);
+  const rest = numbers.filter((n) => !state.done[n]).map((n) => boards.get(n)).filter(Boolean);
+  const last = doneOnes.length ? boards.get(doneOnes.reduce((a, b) => (state.done[b] > state.done[a] ? b : a))) : null;
+  const start = last ? { lat: last.lat, lon: last.lon } : routeStart(plan, r);
+  const end = routeEnd(plan, r);
+  r.fromHere = doneOnes.length > 0;
+  if (!rest.length) {
+    r.numbers = doneOnes;
+    r.distance = 0;
+    r.path = null;
+    return;
+  }
+  const result = await solveWithFallback({ start, stops: rest, mode: routeMode(plan, r), snow: routeSnow(plan, r), roads: plan.roads, options: { end, timeLimitMs: 2500 } });
+  const route = result.routes[0];
+  const order = route.order.map((j) => rest[j]);
+  r.numbers = [...doneOnes, ...order.map((b) => b.number)];
+  r.distance = route.distance * (plan.roads && !route.path ? ROAD_FACTOR : 1);
+  r.path = route.path || [start, ...order, ...(end ? [end] : [])].map((p) => [p.lat, p.lon]);
+}
+
+async function doMove(from, to, moving) {
+  const plan = state.plan, k = plan.routes.length;
+  if (!moving.length) return toast("付け替える掲示場を選んでください。");
+  if (from === to || !plan.routes[to]) return toast("受け取る班を選んでください。");
+  if (!confirm(`${moving.length}か所を、${teamTitle(from, k)}から${teamTitle(to, k)}に付け替えて、両方の班の順番を計算し直します。よろしいですか？`)) return;
+  const before = JSON.stringify(plan.routes);
+  const moved = moveBoards(plan.routes[from].numbers, plan.routes[to].numbers, moving);
+  setBusy(BUSY_TEXT);
+  try {
+    await reorderRoute(from, moved.from);
+    await reorderRoute(to, moved.to);
+    if (!(await pushSnapshot())) throw new Error("共有のルートを新しくできませんでした");
+    persist();
+    toast(`${moved.moved}か所を${teamName(to, k)}に付け替えました。${teamName(to, k)}にも知らせてください。`);
+    view = "admin";
+  } catch (err) {
+    plan.routes = JSON.parse(before);
+    persist();
+    toast(`付け替えられませんでした: ${err.message}`);
+  } finally {
+    setBusy(null);
+    render();
+    window.scrollTo(0, 0);
+  }
+}
+
+/** QR コードの絵（作れないときは空）。 */
+function qrOf(url) {
+  try { return `<span class="qrcode">${qrSvg(url, { label: "この班のURLのQRコード" })}</span>`; } catch { return ""; }
+}
+
 
 const actions = {
   csv: () => $("#csvfile").click(),
@@ -1530,6 +1816,18 @@ const actions = {
   leaveShare,
   saveMembers: saveMemberNames,
   admin: () => go("admin"),
+  bulk: (el) => { bulkTeam = +el.dataset.i || 0; go("bulk"); },
+  bulkAllDone: () => {
+    document.querySelectorAll(".bulk-rows > li").forEach((li, idx) => {
+      if (li.querySelector(`input[name="st-${idx}"]:checked`)?.value === "") li.querySelector(`input[name="st-${idx}"][value="done"]`).checked = true;
+    });
+  },
+  finishTeam: (el) => finishTeam(+el.dataset.i),
+  move: (el) => { moveFrom = +el.dataset.i || 0; moveTo = null; go("move"); },
+  moveAll: (el) => document.querySelectorAll("input[name=mv]").forEach((c) => { c.checked = el.dataset.on === "1"; }),
+  sendNotice: () => saveNotice(document.querySelector("textarea[name=noticeText]")?.value || ""),
+  clearNotice: () => { if (confirm("お知らせを消します。よろしいですか？")) saveNotice(""); },
+  hideNotice: () => { state.room.noticeHidden = state.room.notice?.at; persist(); render(); },
   pick: (el) => {
     pickTarget = el.dataset.target;
     const p = getPlace(pickTarget);
@@ -1599,6 +1897,10 @@ $("#view").addEventListener("change", async (e) => {
     return;
   }
   if (["cond", "difficulty", "noteText"].includes(el.name)) return;
+  if (el.name === "bulkTeam") { bulkTeam = +el.value; render(); return; }
+  if (el.name === "moveFrom") { moveFrom = +el.value; if (moveTo === moveFrom) moveTo = null; render(); return; }
+  if (el.name === "moveTo") { moveTo = +el.value; render(); return; }
+  if (el.closest("form[data-form=bulk]")) return;
   if (el.name === "printTeam") { printTeam = el.value === "" ? null : +el.value; render(); return; }
   if (el.matches(".stops input[type=checkbox]")) {
     setDone(el.dataset.n, el.checked);
@@ -1618,6 +1920,13 @@ $("#view").addEventListener("change", async (e) => {
   else if (el.name === "teamSnow") {
     const i = +el.dataset.i;
     state.teamPlaces[i] = { ...state.teamPlaces[i], snow: SNOW_LEVELS[el.value] ? el.value : undefined };
+    persist();
+    render();
+    return;
+  }
+  else if (el.name === "teamLoad") {
+    const i = +el.dataset.i;
+    state.teamPlaces[i] = { ...state.teamPlaces[i], load: LOADS[el.value] && el.value !== "normal" ? el.value : undefined };
     persist();
     render();
     return;
@@ -1648,6 +1957,16 @@ $("#view").addEventListener("submit", (e) => {
     saveNote(e.target);
     return;
   }
+  if (form === "bulk") {
+    e.preventDefault();
+    saveBulk(e.target);
+    return;
+  }
+  if (form === "move") {
+    e.preventDefault();
+    doMove(moveFrom, +e.target.dataset.to, [...e.target.querySelectorAll("input[name=mv]:checked")].map((c) => c.value));
+    return;
+  }
   if (form === "missing") {
     e.preventDefault();
     const f = e.target;
@@ -1669,6 +1988,7 @@ $("#view").addEventListener("submit", (e) => {
 });
 
 $("#view").addEventListener("input", (e) => {
+  if (e.target.name === "noticeText") { noticeDraft = e.target.value; return; }
   if (e.target.name === "member") {
     // 最後の欄に名前を入れたら、次の人の欄を足す
     const box = e.target.closest(".member-inputs");

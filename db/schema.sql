@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS rooms (
   snapshot jsonb NOT NULL,            -- 掲示場の一覧と、班ごとのルート
   members jsonb NOT NULL DEFAULT '{}', -- 班 → [リーダー, メンバー, ...]（リーダーだけは全員に見せる）
   starts jsonb NOT NULL DEFAULT '{}',  -- 班 → 出発した時刻（ms）
+  notice text,                         -- 全班へのお知らせ（管理画面から）
+  notice_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );

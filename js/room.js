@@ -24,3 +24,5 @@ export const sendStart = (id, team) => call("POST", { action: "start", id, team 
 export const sendNote = (id, number, team, input, photos) => call("POST", { action: "note", id, number, team, ...input, photos });
 export const deleteNote = (id, noteId) => call("POST", { action: "deleteNote", id, noteId });
 export const fetchHistory = (places, room) => call("POST", { action: "history", places, room });
+export const sendNotice = (id, adminKey, text) => call("POST", { action: "notice", id, adminKey, text });
+export const sendResults = (id, adminKey, team, items, start = null) => call("POST", { action: "results", id, adminKey, team, items, start });

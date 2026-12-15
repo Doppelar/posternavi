@@ -75,6 +75,17 @@ export function teamColor(i) {
   return i < COLORS.length ? COLORS[i] : `hsl(${(i * 47) % 360} 65% 38%)`;
 }
 
+/**
+ * 班ごとの担当量。factor は班の重さに掛ける係数（大きいほど、その班に割り当てる掲示場が少なくなる）。
+ * 高齢の方の班は「少なめ」、慣れた班は「多め」にする。
+ */
+export const LOADS = {
+  light: { label: "少なめ", factor: 1.5 },
+  normal: { label: "普通", factor: 1 },
+  heavy: { label: "多め", factor: 0.7 },
+};
+export const loadFactor = (load) => LOADS[load]?.factor ?? 1;
+
 export function teamName(i, total) {
   return total > 1 ? `${i + 1}班` : "ルート";
 }

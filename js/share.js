@@ -205,3 +205,64 @@ export function historyEstimate(boards, history) {
   }
   return { sec, known, total: boards.length, perBoard: known ? sec / known : 0 };
 }
+
+/** 全班へのお知らせの文の長さの上限。 */
+export const NOTICE_MAX = 300;
+/** お知らせの文を、保存する形にそろえる（改行は残す）。 */
+export const cleanNotice = (s) => String(s ?? "").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, "").trim().slice(0, NOTICE_MAX);
+
+/**
+ * 紙の結果をまとめて入れるときの1行ずつを、保存する形にそろえる。
+ *   items: [{ number, status: "done" | "missing" | "hold" | null（未に戻す）, note, at（貼った時刻 ms・任意） }]
+ *   numbers: 入れてよい掲示場の番号（Set）。同じ番号は最後の行を使う。
+ */
+export function cleanResults(items, numbers) {
+  const out = new Map();
+  for (const it of Array.isArray(items) ? items : []) {
+    const number = String(it?.number ?? "");
+    if (!numbers.has(number)) continue;
+    const status = it.status == null || it.status === "" ? null : String(it.status);
+    if (status !== null && status !== "done" && !MARKS[status]) continue;
+    const at = Number(it.at);
+    out.set(number, {
+      number, status,
+      note: status && status !== "done" ? cleanNote(it.note) || null : null,
+      at: status === "done" && Number.isFinite(at) && at > 0 ? Math.round(at) : null,
+    });
+  }
+  return [...out.values()];
+}
+
+/**
+ * 紙に書いた貼った時刻から、掲示場ごとのかかった時間（秒）を出す。
+ *   rows: cleanResults の結果 / earlier: 同じ班のほかの記録と出発の時刻（ms）
+ * 時刻を書いた「貼った」だけを、時刻の順に並べて、その前の記録（または出発）からの時間にする。
+ */
+export function paperIntervals(rows, earlier = []) {
+  const times = earlier.filter((t) => t > 0);
+  const out = {};
+  for (const r of rows.filter((x) => x.status === "done" && x.at).sort((a, b) => a.at - b.at)) {
+    const prev = times.filter((t) => t < r.at).reduce((m, t) => Math.max(m, t), 0);
+    out[r.number] = intervalSec(prev || null, r.at);
+    times.push(r.at);
+  }
+  return out;
+}
+
+/** 「10:35」を、その日（day: 「2026-12-15」）の時刻（ms）にする。読めなければ null。 */
+export function clockToMs(day, hhmm) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || "").trim());
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ""));
+  if (!m || !d || +m[1] > 23 || +m[2] > 59) return null;
+  return new Date(+d[1], +d[2] - 1, +d[3], +m[1], +m[2]).getTime();
+}
+
+/**
+ * 残りの掲示場を、ほかの班に付け替える（順番はこのあと計算し直す）。
+ *   from・to: 班の番号の並び / moving: 付け替える番号
+ * 返す from は付け替えたものを除いた並び、to は元の並びの後ろに付け替えたものを足した並び。
+ */
+export function moveBoards(from, to, moving) {
+  const set = new Set(moving.filter((n) => from.includes(n) && !to.includes(n)));
+  return { from: from.filter((n) => !set.has(n)), to: [...to, ...from.filter((n) => set.has(n))], moved: set.size };
+}

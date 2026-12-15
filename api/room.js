@@ -11,11 +11,14 @@
 //                                                                    あとから入れる記録（写真・周りの状況・かかった時間）
 //   POST /api/room { action: "deleteNote", id, noteId }              この共有で入れた記録を消す
 //   POST /api/room { action: "history", places, room }               場所ごとの記録と、前回までのかかった時間（共有の ID なしで読める）
+//   POST /api/room { action: "notice", id, adminKey, text }          全班へのお知らせ（管理用。空なら消す）
+//   POST /api/room { action: "results", id, adminKey, team, items, start }  紙の結果をまとめて入れる（管理用）
+//                                  items: [{ number, status: done|missing|hold|null, note, at }]・start: 出発の時刻（ms・任意）
 // 共有の ID を知っている人は、ルートを見て貼った記録をつけられる（リンクを渡した人だけが使う前提）。
 // 担当者名は、管理用の鍵を知っている人だけが見たり変えたりできる（班の名前に使う運転手＝1人目の名前だけは、班員にも見せる）。
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { neon } from "./_neon.js";
-import { ID_RE, KEY_RE, LIMITS, MARKS, boardNumbers, cleanMembers, cleanNote, cleanNoteInput, intervalSec, leadersOf, placeKey, PHOTO_LIMITS, snapshotProblem } from "../js/share.js";
+import { ID_RE, KEY_RE, LIMITS, MARKS, cleanMembers, cleanNote, cleanNoteInput, cleanNotice, cleanResults, intervalSec, leadersOf, paperIntervals, placeKey, PHOTO_LIMITS, snapshotProblem } from "../js/share.js";
 
 const sql = neon(process.env.DATABASE_URL);
 const token = (n) => randomBytes(n).toString("base64url").slice(0, Math.ceil((n * 4) / 3));
@@ -98,8 +101,8 @@ async function getRoom(req, res) {
   const id = String(req.query.id || "");
   if (!ID_RE.test(id)) return send(res, 400, { error: "共有の ID が正しくありません" });
   const [row] = req.query.lite
-    ? await sql`SELECT admin_hash, name, members, starts, updated_at, NULL AS snapshot FROM rooms WHERE id = ${id}`
-    : await sql`SELECT admin_hash, name, members, starts, updated_at, snapshot FROM rooms WHERE id = ${id}`;
+    ? await sql`SELECT admin_hash, name, members, starts, notice, notice_at, updated_at, NULL AS snapshot FROM rooms WHERE id = ${id}`
+    : await sql`SELECT admin_hash, name, members, starts, notice, notice_at, updated_at, snapshot FROM rooms WHERE id = ${id}`;
   if (!row) return send(res, 404, { error: "共有が見つかりません" });
   const admin = keyOk(row, req.headers["x-admin-key"]);
   const { done, by, marks, took } = await progressOf(id);
@@ -108,6 +111,7 @@ async function getRoom(req, res) {
     starts: starts || {}, took,
     id, name: row.name, updatedAt: new Date(row.updated_at).getTime(), done, by, marks, admin,
     leaders: leadersOf(row.members), // 班の名前に使う運転手の名前（全員に見せる）
+    notice: row.notice ? { text: row.notice, at: new Date(row.notice_at).getTime() } : null,
     ...(row.snapshot ? { snapshot: row.snapshot } : {}),
     ...(admin ? { members: row.members } : {}),
   });
@@ -194,6 +198,37 @@ async function postRoom(req, res) {
     const members = cleanMembers(body.members, row.snapshot.plan.routes.length);
     await sql`UPDATE rooms SET members = ${JSON.stringify(members)}::jsonb WHERE id = ${id}`;
     return send(res, 200, { members, leaders: leadersOf(members) });
+  }
+  if (action === "notice") {
+    const text = cleanNotice(body.text) || null;
+    await sql`UPDATE rooms SET notice = ${text}, notice_at = now() WHERE id = ${id}`;
+    return send(res, 200, { notice: text ? { text, at: Date.now() } : null });
+  }
+  if (action === "results") {
+    if (team == null) return send(res, 400, { error: "班がわかりません" });
+    const boards = new Map(row.snapshot.list.boards.map((b) => [b.number, b]));
+    const rows = cleanResults(body.items, new Set(boards.keys()));
+    const start = Number(body.start) > 0 ? Math.round(Number(body.start)) : null;
+    if (start) await sql`UPDATE rooms SET starts = starts || ${JSON.stringify({ [team]: start })}::jsonb WHERE id = ${id}`;
+    const clear = rows.filter((r) => !r.status).map((r) => r.number);
+    if (clear.length) await sql`DELETE FROM progress WHERE room_id = ${id} AND number = ANY(${clear}::text[])`;
+    const set = rows.filter((r) => r.status);
+    if (set.length) {
+      // かかった時間: 紙に書いた時刻と、同じ班のほかの記録・出発の時刻から
+      const others = await sql`SELECT number, done_at FROM progress WHERE room_id = ${id} AND team = ${team}`;
+      const touched = new Set(set.map((r) => r.number));
+      const earlier = [start || Number(row.starts?.[team]) || 0, ...others.filter((o) => !touched.has(o.number)).map((o) => new Date(o.done_at).getTime())];
+      const secs = paperIntervals(set, earlier);
+      await sql`INSERT INTO progress (room_id, number, team, status, note, place, interval_sec, done_at)
+        SELECT ${id}::text, u.number, ${team}::int, u.status, u.note, u.place, u.sec, coalesce(to_timestamp(u.at / 1000.0), now())
+        FROM unnest(${set.map((r) => r.number)}::text[], ${set.map((r) => r.status)}::text[], ${set.map((r) => r.note)}::text[],
+          ${set.map((r) => placeKey(boards.get(r.number)))}::text[], ${set.map((r) => r.at)}::bigint[], ${set.map((r) => secs[r.number] ?? null)}::int[])
+          AS u(number, status, note, place, at, sec)
+        ON CONFLICT (room_id, number) DO UPDATE SET status = EXCLUDED.status, note = EXCLUDED.note, done_at = EXCLUDED.done_at,
+          team = EXCLUDED.team, place = EXCLUDED.place, interval_sec = EXCLUDED.interval_sec`;
+    }
+    const starts = (await sql`SELECT starts FROM rooms WHERE id = ${id}`)[0]?.starts || {};
+    return send(res, 200, { ...(await progressOf(id)), starts, saved: rows.length });
   }
   if (action === "snapshot") {
     const problem = snapshotProblem(body.snapshot);

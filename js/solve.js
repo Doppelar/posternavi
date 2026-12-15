@@ -2,7 +2,7 @@
 // 道に沿って計算するときは、小諸市の道路網を読み込み、道に沿った距離の表でルートを解き、
 // 地図に描く道に沿った線も作る。
 // 雪道の慣れ（snow）を渡すと、走りにくい道を避けるように選ぶ。表示する道のりは、選んだ道の本当の長さ。
-import { MODES, ROAD_FACTOR, snowSpeed } from "./plan.js";
+import { MODES, ROAD_FACTOR, loadFactor, snowSpeed } from "./plan.js";
 import { distanceMatrix, loadNetwork, routePath } from "./roads.js";
 import { distance, planMultiDepot, planRoutes } from "./tsp.js";
 
@@ -50,6 +50,7 @@ export async function solve(request) {
 /**
  * 班ごとに出発地点・終点・移動手段・雪道の慣れが違うとき。点の並びは [掲示場..., 班の出発地点・終点...]。
  * 班の重さは時間（分）でそろえる（移動 = 距離 ÷ 速さ、作業 = options.workMin × 寄る数）。
+ * 担当量（load）が「少なめ」の班は重さを大きく数えるので、掲示場が少なくなる。
  */
 async function solveTeams({ stops, options, roads, mode, snow = "expert" }) {
   const n = stops.length;
@@ -60,7 +61,7 @@ async function solveTeams({ stops, options, roads, mode, snow = "expert" }) {
     if (!indexOf.has(key)) { indexOf.set(key, pts.length); pts.push(p); }
     return indexOf.get(key);
   };
-  const teams = options.teamDepots.map((t) => ({ s: add(t.start), e: t.end ? add(t.end) : null, mode: t.mode || mode, snow: t.snow || snow }));
+  const teams = options.teamDepots.map((t) => ({ s: add(t.start), e: t.end ? add(t.end) : null, mode: t.mode || mode, snow: t.snow || snow, load: t.load || "normal" }));
   const keyOf = (t) => `${t.mode}|${t.snow}`;
   const net = roads ? await loadRoads() : null;
   // 移動手段と雪道の慣れの組ごとに、距離の表を1つずつ作る
@@ -83,12 +84,14 @@ async function solveTeams({ stops, options, roads, mode, snow = "expert" }) {
   const factor = net ? 1 : ROAD_FACTOR;
   const depots = teams.map((t) => ({
     s: t.s, e: t.e, d: byMode.get(keyOf(t)).d,
-    scale: (60 / ((MODES[t.mode]?.kmh ?? MODES.driving.kmh) * snowSpeed(t.snow) * 1000)) * factor, // 1m あたりの分
+    scale: (60 / ((MODES[t.mode]?.kmh ?? MODES.driving.kmh) * snowSpeed(t.snow) * 1000)) * factor * loadFactor(t.load), // 1m あたりの分
+    stopCost: (options.workMin ?? 0) * loadFactor(t.load),
   }));
   const result = planMultiDepot(n, null, depots, { ...options, stopCost: options.workMin ?? 0 });
   result.routes.forEach((r, t) => {
     r.mode = teams[t].mode;
     r.snow = teams[t].snow;
+    r.load = teams[t].load;
     if (!net) return;
     const { s, e } = depots[t];
     const { snaps, len } = byMode.get(keyOf(teams[t]));
