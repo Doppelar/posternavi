@@ -181,6 +181,10 @@ const fmtLatLon = (p) => `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`;
 // ---------- 画面 ----------
 function setHeader(title, back) {
   $("#htitle").textContent = title;
+  // 班員の自分の班の画面では、左上を「全体の状況」にする
+  const toStatus = view === "team" && isMember();
+  $("#hstatus").hidden = !toStatus;
+  $("#htitle").hidden = toStatus;
   $("#hproj").hidden = view === "projects" || isMember();
   const b = $("#hback");
   b.hidden = !back;
@@ -192,7 +196,7 @@ function render() {
   printMaps.forEach((m) => m.remove());
   printMaps = [];
   const v = $("#view");
-  ({ projects: renderProjects, setup: renderSetup, import: renderImport, plan: renderPlan, team: renderTeam, pick: renderPick, admin: renderAdmin, links: renderLinks, note: renderNote, print: renderPrint, bulk: renderBulk, move: renderMove })[view](v);
+  ({ status: renderStatus, projects: renderProjects, setup: renderSetup, import: renderImport, plan: renderPlan, team: renderTeam, pick: renderPick, admin: renderAdmin, links: renderLinks, note: renderNote, print: renderPrint, bulk: renderBulk, move: renderMove })[view](v);
   updateMap();
   if (["plan", "team", "note", "admin"].includes(view)) loadHistory();
 }
@@ -558,9 +562,10 @@ function renderTeam(v) {
   const doneN = list.length - rest.length;
   const shown = hideDone ? list.filter((b) => !state.done[b.number]) : list;
   v.innerHTML = `<div class="strip" style="--c:${teamColor(i)}">
-      <div class="strip-top"><b>貼った ${doneN} / ${list.length}</b><span>${next ? `次 <button class="go" data-act="toNext">${esc(next.number)} ${esc(next.name)}</button>` : "完了"}</span></div>
+      <div class="strip-top"><b>${simple ? `${esc(teamTitle(i, k))}　` : ""}貼った ${doneN} / ${list.length}</b><span>${next ? `次 <button class="go" data-act="toNext">${esc(next.number)} ${esc(next.name)}</button>` : "完了"}</span></div>
       <span class="bar" aria-hidden="true"><span style="width:${list.length ? Math.round((doneN / list.length) * 100) : 0}%"></span></span>
     </div>
+    ${rest.length > 1 ? `<button class="btn outline wide replan" data-act="replan">残りの順番を、今いる場所から出し直す</button>` : ""}
     ${noticeBanner()}
     ${room && !started && rest.length && list.length === rest.length ? `<section class="card start">
       <button class="btn big ok" data-act="startTeam" data-i="${i}">出発する</button>
@@ -587,7 +592,6 @@ function renderTeam(v) {
         ${end ? `<a class="btn wide" href="${esc(navUrl([end], mode))}" target="_blank" rel="noopener">${samePoint(end, routeStart(plan, r)) ? "出発地点へ戻る" : "終点へ向かう"}案内</a>` : ""}
         <p class="hint">お疲れさまでした。落ち着いたら、下の一覧の「記録」から、掲示板の写真や雪などの周りの状況を残してください。次の選挙の参考になります。</p>`}
     </section>
-    ${simple && rest.length > 1 ? `<button class="btn outline wide replan" data-act="replan">残りの順番を、今いる場所から出し直す</button>` : ""}
     ${simple ? "" : `<p class="muted small">${list.length}か所・${r.fromHere ? "現在地から残り" : ""}${formatRoadKm(r.distance, f)}・${formatDuration(min)}・貼った ${list.length - rest.length}か所${q.held.length ? `・保留 ${q.held.length}` : ""}${q.missing.length ? `・見つからない ${q.missing.length}` : ""}</p>
     ${started ? `<p class="muted small">出発 ${fmtTime(started)}・${rest.length ? `経過 ${fmtMinutes((Date.now() - started) / 1000)}` : `かかった時間 ${fmtMinutes((Math.max(...numbers.map((n) => state.done[n] || 0)) - started) / 1000)}`}</p>` : ""}
     ${est.known ? `<p class="muted small">前回までの実績から: 記録のある${est.known}か所で約${fmtMinutes(est.sec)}（1か所あたり約${fmtMinutes(est.perBoard)}・移動を含む）</p>` : ""}`}
@@ -627,10 +631,31 @@ function renderTeam(v) {
       <button class="btn outline small" data-act="print" data-i="${i}">この班を印刷・PDF</button>
       <button class="btn outline small" data-act="share">順番の一覧を送る</button>
     </div>
-    <div class="row">
-      <button class="btn outline small" data-act="replan" ${rest.length > 1 ? "" : "disabled"}>残りを現在地から引き直す</button>
-    </div>
     <p class="hint">運転中は操作しないでください。停車してから、または同乗者が操作してください。写真や周りの状況は、落ち着いてから各行の「記録」で入れられます。</p>`}`;
+}
+
+/** 全体の状況（見るだけ）。班員が、ほかの班の進み具合を見る画面。 */
+function renderStatus(v) {
+  setHeader("全体の状況", "team");
+  const plan = state.plan;
+  if (!plan) { go("setup"); return; }
+  const prog = teamProgress(plan, state.done, state.marks);
+  const k = plan.routes.length;
+  const total = prog.reduce((s, p) => s + p.total, 0), done = prog.reduce((s, p) => s + p.done, 0);
+  const pct = (d, t) => (t ? Math.round((d / t) * 100) : 0);
+  v.innerHTML = `${noticeBanner()}
+    <section class="card">
+      <p class="big-progress"><b>${done}</b> / ${total}か所 貼りました（${pct(done, total)}%）</p>
+      <div class="bar"><span style="width:${pct(done, total)}%"></span></div>
+      <p class="hint">自動で新しくなります。${state.room?.checkedAt ? `最終確認 ${fmtTime(state.room.checkedAt)}` : ""}</p>
+    </section>
+    <ul class="status-teams">
+      ${prog.map((p, i) => `<li class="card${i === state.team ? " mine" : ""}" style="--c:${teamColor(i)}">
+        <div class="at-head"><span class="dot"></span><b>${esc(teamTitle(i, k))}</b>${i === state.team && isMember() ? '<span class="mode-tag">自分の班</span>' : ""}<small class="muted">${p.done} / ${p.total}か所</small></div>
+        <div class="bar"><span style="width:${pct(p.done, p.total)}%"></span></div>
+        <p class="small muted">${p.done === p.total ? '<span class="good">すべて貼り終えました</span>' : p.last ? `最後に貼ったのは ${fmtTime(p.last)}` : "まだ貼っていません"}${p.missing ? `・見つからない ${p.missing}` : ""}${p.hold ? `・保留 ${p.hold}` : ""}</p>
+      </li>`).join("")}
+    </ul>`;
 }
 
 function renderPick(v) {
@@ -692,7 +717,7 @@ const startIcon = () => pointIcon("出");
 const endIcon = () => pointIcon("終");
 
 function updateMap() {
-  const show = ["plan", "team", "pick"].includes(view);
+  const show = ["plan", "team", "pick", "status"].includes(view);
   $("#mapwrap").hidden = !show;
   if (!show) return;
   if (!ensureMap()) { $("#mapwrap").hidden = true; return; }
@@ -2162,6 +2187,7 @@ $("#view").addEventListener("input", (e) => {
 });
 
 $("#hproj").addEventListener("click", () => actions.projects());
+$("#hstatus").addEventListener("click", () => go("status"));
 
 $("#csvfile").addEventListener("change", (e) => {
   const file = e.target.files?.[0];

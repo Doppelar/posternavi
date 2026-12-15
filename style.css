@@ -385,3 +385,16 @@ button.hhelp { font: inherit; font-size: 14px; font-weight: 700; background: tra
 .pacts .go.danger { color: var(--danger); border-color: #E8B4B0; }
 input.pname { width: 100%; box-sizing: border-box; margin-top: 4px; }
 @media (max-width: 380px) { #header h1 { font-size: 16px; } .hhelp { padding: 2px 6px; font-size: 13px; } }
+
+/* ---------- 班員: 全体の状況 ---------- */
+.hstatus {
+  margin-right: auto; padding: 4px 12px; min-height: 36px;
+  font: inherit; font-size: 15px; font-weight: 700; color: var(--brand);
+  background: #fff; border: 0; border-radius: 999px; cursor: pointer;
+}
+.status-teams { list-style: none; margin: 0; padding: 0; }
+.status-teams > li { border-left: 6px solid var(--c); }
+.status-teams > li.mine { box-shadow: 0 0 0 2px var(--c); }
+.status-teams .at-head small { margin-left: auto; }
+.status-teams .bar span { background: var(--c); }
+.btn.replan { margin: 0 0 12px; }
