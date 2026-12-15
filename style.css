@@ -305,3 +305,64 @@ textarea[name=noticeText] { width: 100%; box-sizing: border-box; padding: 8px; b
 .pqr { position: absolute; top: 6mm; right: 6mm; width: 30mm; text-align: center; font-size: 7.5pt; line-height: 1.3; }
 .pqr .qrcode { width: 26mm; max-width: none; margin: 0 auto 1mm; }
 .has-qr .phead { padding-right: 33mm; }
+
+/* ---------- 見やすさ・使いやすさ（2026-12） ---------- */
+#header { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18); }
+.hback { min-width: 44px; min-height: 44px; margin-left: -8px; }
+.card { box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); }
+.btn:focus-visible, .go:focus-visible, .team:focus-visible, .result:focus-visible { outline: 3px solid #F9A825; outline-offset: 2px; }
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.step.ok { background: var(--ok); }
+/* 「ルートを探す」は画面の下に貼りつける */
+.cta {
+  position: sticky; bottom: 0; z-index: 500;
+  margin: 0 -12px 12px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  background: linear-gradient(rgba(244, 246, 248, 0.85), var(--bg) 35%);
+}
+.cta .btn.big { margin: 0; box-shadow: 0 4px 12px rgba(20, 93, 160, 0.25); }
+.cta .hint { margin: 6px 0 0; }
+/* 班の一覧の進み具合 */
+.team .bar { display: block; height: 6px; margin: 6px 0 2px; }
+/* 班の画面: 進み具合を上に貼りつける */
+.strip {
+  position: sticky; top: calc(var(--header) + env(safe-area-inset-top)); z-index: 600;
+  margin: -12px -12px 12px; padding: 8px 14px 6px;
+  background: #fff; border-bottom: 1px solid var(--line); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+.strip-top { display: flex; align-items: baseline; gap: 10px; font-size: 15px; }
+.strip-top b { flex: none; }
+.strip-top span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--muted); font-size: 13px; }
+.strip-top .go { padding: 2px 0; font-size: 13px; }
+.strip .bar { display: block; margin: 4px 0 0; height: 8px; }
+/* 一覧の見出しと「すべて／残り」 */
+.listbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 18px 2px 4px; }
+.listhead { margin: 0; font-size: 17px; }
+.seg.mini { flex: none; border-width: 1.5px; border-radius: 999px; }
+.seg.mini span { padding: 4px 12px; font-size: 13px; white-space: nowrap; }
+/* 一覧の行のボタンを押しやすく */
+.stops .golinks { gap: 6px; }
+.stops .go, .stops button.go {
+  display: inline-flex; align-items: center; min-height: 36px; padding: 4px 12px;
+  border: 1.5px solid #B9CDE2; border-radius: 999px; background: #fff;
+  text-decoration: none; font-size: 13px; font-weight: 700; color: var(--brand);
+}
+.stops .go:hover { background: #EEF5FC; }
+.stops li.done { background: #F6FAF6; }
+.stops li.current { box-shadow: inset 4px 0 0 #F9A825; }
+/* 次の掲示場のピンを目立たせる */
+.pin.next {
+  width: 34px; height: 34px; margin: -4px 0 0 -4px; font-size: 14px;
+  border-width: 3px; box-shadow: 0 0 0 4px rgba(249, 168, 37, 0.75), 0 2px 6px rgba(0, 0, 0, 0.4);
+  animation: pinpulse 1.6s ease-in-out infinite;
+}
+@keyframes pinpulse { 50% { box-shadow: 0 0 0 9px rgba(249, 168, 37, 0.2), 0 2px 6px rgba(0, 0, 0, 0.4); } }
+@media (prefers-reduced-motion: reduce) { .pin.next { animation: none; } }
+.pin.done { opacity: 0.75; }
+/* 地図の「全体」「次の場所」 */
+.focusctl { display: flex; background: #fff; }
+.focusctl button {
+  border: 0; border-right: 1px solid #ccc; background: #fff; color: var(--text);
+  font: inherit; font-size: 13px; font-weight: 700; padding: 6px 12px; min-height: 36px; cursor: pointer;
+}
+.focusctl button:last-child { border-right: 0; }
+.focusctl button[aria-pressed="true"] { background: var(--brand); color: #fff; }

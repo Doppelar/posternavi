@@ -59,6 +59,8 @@ let editingTeam = null; // 出発地点・終点を変えている班 { i, which
 let bulkTeam = 0; // 紙の結果を入れている班
 let moveFrom = 0, moveTo = null; // 残りを付け替える班（から・へ）
 let noticeDraft = ""; // 書きかけのお知らせ
+let mapFocus = "all"; // 班の画面の地図: all = 全体、next = 次の掲示場に寄せる
+let hideDone = localStorage.getItem("pn-hide-done") === "1"; // 班の一覧で、貼り終えた掲示場を隠す
 let boundary = null; // 市の境界（[[lat, lon], ...] の輪の並び）
 
 /** 市の中か（境界を読めていないときは中として扱う）。 */
@@ -296,6 +298,8 @@ function teamPlacesCard() {
     </div>`;
 }
 
+const stepBadge = (n, ok) => `<span class="step${ok ? " ok" : ""}" aria-label="${n}${ok ? "（済み）" : ""}">${ok ? "✓" : n}</span>`;
+
 function renderSetup(v) {
   setHeader("ポスターナビ 小諸市", state.plan ? "plan" : null);
   const { list, start, settings } = state;
@@ -311,7 +315,7 @@ function renderSetup(v) {
   v.innerHTML = `
     <p class="intro">小諸市の道路データ（OpenStreetMap）を使って、道に沿った距離で、掲示場を回る短い順番を探します。</p>
     <section class="card">
-      <h2><span class="step">1</span>掲示場の一覧</h2>
+      <h2>${stepBadge(1, list?.boards.length)}掲示場の一覧</h2>
       ${list ? `<p><b>${esc(list.name)}</b>　${list.boards.length}か所${dc ? `（貼り終えた ${dc}か所）` : ""}</p>` : `<p class="muted">まだありません。小諸市の掲示場を入れるか、CSV を読み込んでください。</p>`}
       ${report}
       ${outside ? `<p class="warn">小諸市の外にある掲示場が${outside}か所あります。道路データは市の周り約1kmまでなので、遠い掲示場は直線距離で見積もります。</p>` : ""}
@@ -323,12 +327,12 @@ function renderSetup(v) {
     </section>
 
     <section class="card">
-      <h2><span class="step">2</span>出発地点</h2>
+      <h2>${stepBadge(2, start)}出発地点</h2>
       ${placePicker("start")}
     </section>
 
     <section class="card">
-      <h2><span class="step">3</span>終わる場所</h2>
+      <h2>${stepBadge(3, endReady)}終わる場所</h2>
       <label class="check"><input type="checkbox" name="returnToStart" ${settings.returnToStart ? "checked" : ""}> 最後に出発地点へ戻る</label>
       ${settings.returnToStart ? "" : `
         <div class="seg" role="radiogroup" aria-label="終わる場所">
@@ -339,7 +343,7 @@ function renderSetup(v) {
     </section>
 
     <section class="card">
-      <h2><span class="step">4</span>回り方</h2>
+      <h2>${stepBadge(4, true)}回り方</h2>
       <div class="seg" role="radiogroup" aria-label="移動手段">
         ${Object.entries(MODES).map(([k, m]) => `<label><input type="radio" name="mode" value="${k}" ${settings.mode === k ? "checked" : ""}><span>${m.label}</span></label>`).join("")}
       </div>
@@ -361,8 +365,10 @@ function renderSetup(v) {
       ${dc ? `<label class="check"><input type="checkbox" name="skipDone" ${settings.skipDone ? "checked" : ""}> 貼り終えた${dc}か所は除く</label>` : ""}
     </section>
 
-    <button class="btn big" data-act="solve" ${ready ? "" : "disabled"}>ルートを探す</button>
-    ${ready ? "" : `<p class="hint center">掲示場の一覧と出発地点${endReady ? "" : "・終点"}を決めると、探せます。</p>`}
+    <div class="cta">
+      <button class="btn big" data-act="solve" ${ready ? "" : "disabled"}>ルートを探す</button>
+      ${ready ? "" : `<p class="hint center">${[list?.boards.length ? "" : "掲示場の一覧", start ? "" : "出発地点", endReady ? "" : "終点"].filter(Boolean).join("・")}を決めると、探せます。</p>`}
+    </div>
 
     <details class="card manage">
       <summary>データの管理</summary>
@@ -438,6 +444,7 @@ function renderPlan(v) {
           <span class="dot"></span>
           <span class="tmain"><b>${esc(teamTitle(i, k))}</b>${membersText(i) ? `<span class="mode-tag">${esc(membersText(i))}</span>` : ""}${mixedModes(plan) ? `<span class="mode-tag">${MODES[routeMode(plan, r)]?.label}</span>` : ""}${mixedSnow(plan) ? `<span class="mode-tag">雪道${SNOW_LEVELS[routeSnow(plan, r)]?.label}</span>` : ""}${r.load && r.load !== "normal" ? `<span class="mode-tag">担当${LOADS[r.load]?.label}</span>` : ""}　${r.numbers.length}か所・${r.fromHere ? "残り" : ""}${formatRoadKm(r.distance, f)}・${formatDuration(min)}
             ${(() => { const e = historyEstimate(r.numbers.map((n) => boards.get(n)).filter(Boolean), records); return e.known ? `<small>前回までの実績から 約${fmtMinutes(e.sec)}（記録のある${e.known}か所分）</small>` : ""; })()}
+            ${left < r.numbers.length ? `<span class="bar" aria-hidden="true"><span style="width:${Math.round(((r.numbers.length - left) / r.numbers.length) * 100)}%"></span></span>` : ""}
             <small>${left ? `残り${left}か所` : "すべて貼り終えました"}${first ? `・最初は ${esc(first.number)} ${esc(first.name)}` : ""}</small>
             ${placesVary(plan) && r.start ? `<small>${esc(r.start.label || "出発地点")} → ${r.end ? (samePoint(r.start, r.end) ? "出発地点に戻る" : esc(r.end.label || "終点")) : "どこで終えてもよい"}</small>` : ""}</span>
           <span class="chev" aria-hidden="true">›</span></button></li>`;
@@ -496,7 +503,13 @@ function renderTeam(v) {
         <button class="btn outline" type="button" data-act="cancelReport">やめる</button>
       </div>
     </form>` : "";
-  v.innerHTML = `${noticeBanner()}
+  const doneN = list.length - rest.length;
+  const shown = hideDone ? list.filter((b) => !state.done[b.number]) : list;
+  v.innerHTML = `<div class="strip" style="--c:${teamColor(i)}">
+      <div class="strip-top"><b>貼った ${doneN} / ${list.length}</b><span>${next ? `次 <button class="go" data-act="toNext">${esc(next.number)} ${esc(next.name)}</button>` : "完了"}</span></div>
+      <span class="bar" aria-hidden="true"><span style="width:${list.length ? Math.round((doneN / list.length) * 100) : 0}%"></span></span>
+    </div>
+    ${noticeBanner()}
     ${room && !started && rest.length && list.length === rest.length ? `<section class="card start">
       <button class="btn big ok" data-act="startTeam" data-i="${i}">出発する</button>
       <p class="hint">押すと、かかった時間の記録を始めます（押し忘れても、最初に「貼った」を押したときから数えます）。</p>
@@ -525,12 +538,21 @@ function renderTeam(v) {
     <p class="muted small">${list.length}か所・${r.fromHere ? "現在地から残り" : ""}${formatRoadKm(r.distance, f)}・${formatDuration(min)}・貼った ${list.length - rest.length}か所${q.held.length ? `・保留 ${q.held.length}` : ""}${q.missing.length ? `・見つからない ${q.missing.length}` : ""}</p>
     ${started ? `<p class="muted small">出発 ${fmtTime(started)}・${rest.length ? `経過 ${fmtMinutes((Date.now() - started) / 1000)}` : `かかった時間 ${fmtMinutes((Math.max(...numbers.map((n) => state.done[n] || 0)) - started) / 1000)}`}</p>` : ""}
     ${est.known ? `<p class="muted small">前回までの実績から: 記録のある${est.known}か所で約${fmtMinutes(est.sec)}（1か所あたり約${fmtMinutes(est.perBoard)}・移動を含む）</p>` : ""}
+    <div class="listbar">
+      <h2 class="listhead">順番の一覧</h2>
+      <div class="seg mini" role="radiogroup" aria-label="一覧に出す掲示場">
+        <label><input type="radio" name="hideDone" value="0" ${hideDone ? "" : "checked"}><span>すべて ${list.length}</span></label>
+        <label><input type="radio" name="hideDone" value="1" ${hideDone ? "checked" : ""}><span>残り ${rest.length}</span></label>
+      </div>
+    </div>
     <p class="hint">ふだんは上の「まとめて案内」を使います。途中から案内したいときは各行の「ここから」、1か所だけなら「案内」を押してください。</p>
+    ${hideDone && !shown.length ? `<p class="center muted">残りはありません。</p>` : ""}
     <ol class="stops">
-      ${list.map((b, idx) => {
+      ${shown.map((b) => {
+        const idx = numbers.indexOf(b.number);
         const n = b.number, done = !!state.done[n], m = !done && state.marks[n];
         return `
-        <li class="${done ? "done" : ""} ${m ? `marked ${m.status}` : ""} ${b === next ? "current" : ""}">
+        <li id="stop-${idx}" class="${done ? "done" : ""} ${m ? `marked ${m.status}` : ""} ${b === next ? "current" : ""}">
           <label>
             <input type="checkbox" data-n="${esc(n)}" ${done ? "checked" : ""} aria-label="${esc(n)} を貼った">
             <span class="num" style="--c:${teamColor(i)}">${idx + 1}</span>
@@ -551,6 +573,7 @@ function renderTeam(v) {
     <div class="row">
       <button class="btn outline small" data-act="print" data-i="${i}">この班を印刷・PDF</button>
       <button class="btn outline small" data-act="share">順番の一覧を送る</button>
+    </div>
     <div class="row">
       <button class="btn outline small" data-act="replan" ${rest.length > 1 ? "" : "disabled"}>残りを現在地から引き直す</button>
     </div>
@@ -593,6 +616,24 @@ function ensureMap() {
   return map;
 }
 
+// 班の画面の地図の「全体」「次の場所」切り替え
+const FocusControl = window.L ? L.Control.extend({
+  options: { position: "bottomleft" },
+  onAdd() {
+    const div = L.DomUtil.create("div", "leaflet-bar focusctl");
+    div.innerHTML = '<button type="button" data-focus="all">全体</button><button type="button" data-focus="next">次の場所</button>';
+    L.DomEvent.disableClickPropagation(div);
+    div.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-focus]");
+      if (!b) return;
+      mapFocus = b.dataset.focus;
+      updateMap();
+    });
+    return div;
+  },
+}) : null;
+const focusControl = FocusControl ? new FocusControl() : { remove() {}, addTo() {}, getContainer() { return null; } };
+
 const pointIcon = (text) => L.divIcon({ className: "", html: `<div class="pin start">${text}</div>`, iconSize: [32, 32] });
 const startIcon = () => pointIcon("出");
 const endIcon = () => pointIcon("終");
@@ -624,6 +665,9 @@ function updateMap() {
     return;
   }
   const routes = view === "team" ? [state.team] : plan.routes.map((_, i) => i);
+  let focusPt = null;
+  focusControl.remove();
+  if (view === "team") focusControl.addTo(map);
   for (const i of routes) {
     const r = plan.routes[i];
     if (!r) continue;
@@ -632,15 +676,17 @@ function updateMap() {
     const line = r.path || [routeStart(plan, r), ...list, ...(end ? [end] : [])].map((p) => [p.lat, p.lon]);
     L.polyline(line, { color: teamColor(i), weight: plan.roads ? 4 : 3, opacity: 0.75 }).addTo(layer);
     const numbered = view === "team" && list.length <= 400;
+    const nextN = view === "team" ? routeQueue(r.numbers, state.done, state.marks).next : null;
     list.forEach((b, idx) => {
       const done = !!state.done[b.number];
       const mk = !done && state.marks[b.number]?.status;
       const m = numbered
-        ? L.marker([b.lat, b.lon], { icon: L.divIcon({ className: "", html: `<div class="pin${done ? " done" : ""}${mk ? ` ${mk}` : ""}" style="--c:${teamColor(i)}">${idx + 1}</div>`, iconSize: [26, 26] }) })
+        ? L.marker([b.lat, b.lon], { zIndexOffset: b.number === nextN ? 2000 : done ? -500 : 0, icon: L.divIcon({ className: "", html: `<div class="pin${done ? " done" : ""}${mk ? ` ${mk}` : ""}${b.number === nextN ? " next" : ""}" style="--c:${teamColor(i)}">${idx + 1}</div>`, iconSize: [26, 26] }) })
         : L.circleMarker([b.lat, b.lon], { radius: 5, color: "#fff", weight: 1, fillColor: done ? "#999" : teamColor(i), fillOpacity: 0.95 });
       m.bindPopup(`<b>${idx + 1}. ${esc(b.number)} ${esc(b.name)}</b>${b.address ? `<br>${esc(b.address)}` : ""}<br><a href="${esc(navUrl([b], routeMode(plan, r)))}" target="_blank" rel="noopener">Google マップで案内</a>`);
       m.addTo(layer);
       pts.push([b.lat, b.lon]);
+      if (b.number === nextN) focusPt = [b.lat, b.lon];
     });
   }
   // 出発地点・終点の印（同じ地点は1つだけ）
@@ -660,7 +706,9 @@ function updateMap() {
     if (end && !samePoint(start, end)) mark(end, endIcon(), 900);
   }
   map.invalidateSize();
-  map.fitBounds(pts, { padding: [24, 24], maxZoom: 17 });
+  if (view === "team" && mapFocus === "next" && focusPt) map.setView(focusPt, 16);
+  else map.fitBounds(pts, { padding: [24, 24], maxZoom: 17 });
+  focusControl.getContainer()?.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.focus === mapFocus)));
 }
 
 // ---------- 計算 ----------
@@ -1852,6 +1900,7 @@ const actions = {
   },
   solve: solveAll,
   setup: () => go("setup"),
+  toNext: () => { mapFocus = "next"; window.scrollTo({ top: 0, behavior: "smooth" }); updateMap(); },
   team: (el) => { state.team = +el.dataset.i; persist(); go("team"); },
   done: (el) => { setDone(el.dataset.n, true); reporting = null; render(); window.scrollTo(0, 0); },
   replan: replanTeam,
@@ -1885,6 +1934,12 @@ $("#view").addEventListener("click", (e) => {
 
 $("#view").addEventListener("change", async (e) => {
   const el = e.target;
+  if (el.name === "hideDone") {
+    hideDone = el.value === "1";
+    localStorage.setItem("pn-hide-done", hideDone ? "1" : "0");
+    render();
+    return;
+  }
   if (el.name === "photo") {
     const files = [...(el.files || [])];
     el.value = "";
