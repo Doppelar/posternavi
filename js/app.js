@@ -46,6 +46,8 @@ let pickPoint = null;
 let pickTarget = "start"; // 地図で選ぶ地点（選ぶ対象。下の teamTarget を参照）
 let places = []; // 小諸市の場所の一覧（[名前, 種類, 緯度, 経度, よみ]）
 const results = {}; // 名前で探した結果（選ぶ対象ごと）
+let printTeam = null; // 印刷する班（null は全班）
+let printMaps = []; // 印刷用の地図（描き直すときに片づける）
 let noteNumber = null; // 記録を入れている掲示場の番号
 let notePhotos = []; // 選んだ写真（縮めたもの）[{ mime, data, url }]
 let records = {}; // 場所 → { avgSec, n, notes }（サーバーから。前回までの実績と記録）
@@ -174,8 +176,10 @@ function setHeader(title, back) {
 
 function render() {
   document.body.dataset.view = view;
+  printMaps.forEach((m) => m.remove());
+  printMaps = [];
   const v = $("#view");
-  ({ setup: renderSetup, import: renderImport, plan: renderPlan, team: renderTeam, pick: renderPick, admin: renderAdmin, links: renderLinks, note: renderNote })[view](v);
+  ({ setup: renderSetup, import: renderImport, plan: renderPlan, team: renderTeam, pick: renderPick, admin: renderAdmin, links: renderLinks, note: renderNote, print: renderPrint })[view](v);
   updateMap();
   if (["plan", "team", "note", "admin"].includes(view)) loadHistory();
 }
@@ -429,6 +433,7 @@ function renderPlan(v) {
       }).join("")}
     </ul>
     <div class="row">
+      <button class="btn outline" data-act="print">${k > 1 ? "全班を印刷・PDF" : "印刷・PDF"}</button>
       <button class="btn outline" data-act="shareAll">${k > 1 ? "全班の順番の一覧を送る" : "順番の一覧を送る"}</button>
       <button class="btn outline" data-act="setup">条件を変える</button>
     </div>
@@ -533,6 +538,7 @@ function renderTeam(v) {
       ${room ? sendButtons("team", i, "この班のURLをLINEで送る") : `<button class="btn" data-act="issueTeam">この班のURLを発行して送る</button>`}
     </div>
     <div class="row">
+      <button class="btn outline small" data-act="print" data-i="${i}">この班を印刷・PDF</button>
       <button class="btn outline small" data-act="share">順番の一覧を送る</button>
     <div class="row">
       <button class="btn outline small" data-act="replan" ${rest.length > 1 ? "" : "disabled"}>残りを現在地から引き直す</button>
@@ -1001,6 +1007,105 @@ function showNotePhotos() {
     || `<span class="muted small">まだ選んでいません</span>`;
 }
 
+/** 印刷用の画面（A4 縦・1班ずつ。地図と、ペンで書き込める表）。印刷の画面で「PDFに保存」を選べば PDF になる。 */
+function renderPrint(v) {
+  setHeader("印刷・PDF", "plan");
+  const plan = state.plan, room = state.room;
+  if (!plan) { go("setup"); return; }
+  const k = plan.routes.length;
+  const boards = byNumber();
+  const f = factorOf(plan);
+  const teams = printTeam == null || printTeam >= k ? plan.routes.map((_, i) => i) : [printTeam];
+  const today = new Date().toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric" });
+  const placeName = (p, fallback) => esc(p?.label || fallback);
+  v.innerHTML = `
+    <section class="card noprint">
+      <h2>印刷・PDF</h2>
+      <label class="field">印刷する班
+        <select name="printTeam">
+          ${k > 1 ? `<option value="">全班（${k}班・1班ずつ別の紙）</option>` : ""}
+          ${plan.routes.map((_, i) => `<option value="${i}" ${printTeam === i ? "selected" : ""}>${esc(teamTitle(i, k))}</option>`).join("")}
+        </select>
+      </label>
+      <button class="btn big" data-act="doPrint">印刷する・PDFに保存</button>
+      <p class="hint" id="printStatus">地図を読み込んでいます…</p>
+      <p class="hint">A4 縦で印刷します。印刷の画面で、プリンターの代わりに「PDFに保存」を選ぶと PDF になります（スマホは共有ボタンから「プリント」）。紙に書いた「貼った時刻」や「見つからない」は、あとで管理する人がアプリに入れてください。</p>
+    </section>
+    <div class="print-pages">
+      ${teams.map((i) => {
+        const r = plan.routes[i];
+        const list = r.numbers.map((n) => boards.get(n)).filter(Boolean);
+        const mode = routeMode(plan, r);
+        const min = estimateMinutes(r.distance, r.numbers.length, mode, plan.workMin, f, routeSnow(plan, r));
+        const start = routeStart(plan, r), end = routeEnd(plan, r);
+        const who = membersText(i) || room?.leaders?.[i] || "";
+        return `<section class="ppage" style="--c:${teamColor(i)}">
+          <header class="phead">
+            <h1><span class="pdot"></span>${esc(teamTitle(i, k))}<small>${esc(room?.name || "ポスター貼り")}</small></h1>
+            <p>担当: ${who ? esc(who) : "＿＿＿＿＿＿＿＿＿＿"}　／　印刷 ${today}</p>
+            <p>出発: ${placeName(start, "出発地点")}　→　${end ? (samePoint(end, start) ? "出発地点に戻る" : `終わり: ${placeName(end, "終点")}`) : "最後の掲示場で終わり"}</p>
+            <p><b>${list.length}か所</b>・道のり ${formatRoadKm(r.distance, f)}・目安 ${formatDuration(min)}（${MODES[mode]?.label}${routeSnow(plan, r) !== "expert" ? `・雪道${SNOW_LEVELS[routeSnow(plan, r)]?.label}` : ""}・1か所${plan.workMin}分）</p>
+          </header>
+          <div class="pmap" id="pmap-${i}"></div>
+          <table class="ptable">
+            <thead><tr><th class="c-ok">済</th><th class="c-no">順</th><th class="c-num">番号</th><th>掲示場名・場所</th><th class="c-time">貼った時刻</th><th class="c-st">見つからない・保留</th><th class="c-diff">難しさ</th><th class="c-memo">メモ</th></tr></thead>
+            <tbody>${list.map((b, idx) => {
+              const d = state.done[b.number];
+              return `<tr>
+                <td class="c-ok">${d ? "✔" : "☐"}</td>
+                <td class="c-no"><span class="pnum">${idx + 1}</span></td>
+                <td class="c-num">${esc(b.number)}</td>
+                <td><b>${esc(b.name)}</b>${b.address ? `<small>${esc(b.address)}</small>` : ""}</td>
+                <td class="c-time">${d ? fmtTime(d) : "　：　"}</td>
+                <td class="c-st">☐見つからない<br>☐保留</td>
+                <td class="c-diff">1 2 3 4 5</td>
+                <td class="c-memo"></td>
+              </tr>`;
+            }).join("")}</tbody>
+          </table>
+          <footer class="pfoot">
+            <p>出発 ＿＿：＿＿　帰着 ＿＿：＿＿　　連絡先 ＿＿＿＿＿＿＿＿＿＿＿＿</p>
+            <p>難しさ: 1 とても簡単・2 簡単・3 普通・4 難しい・5 とても難しい（○で囲む）。運転中は地図や紙を見ないでください。終わったら、この紙を管理する人に渡してください。</p>
+          </footer>
+        </section>`;
+      }).join("")}
+    </div>`;
+  drawPrintMaps(teams);
+}
+
+/** 印刷用の地図を描き、地図の画像を読み終えたら知らせる。 */
+function drawPrintMaps(teams) {
+  if (!window.L) { setPrintStatus("地図を読めませんでした（表だけ印刷できます）。"); return; }
+  const plan = state.plan, boards = byNumber();
+  let waiting = teams.length;
+  const finished = () => { if (--waiting <= 0) setPrintStatus("準備ができました。「印刷する・PDFに保存」を押してください。"); };
+  for (const i of teams) {
+    const r = plan.routes[i];
+    const el = document.getElementById(`pmap-${i}`);
+    if (!el || !r) { finished(); continue; }
+    const m = L.map(el, { zoomControl: false, attributionControl: true, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, touchZoom: false, fadeAnimation: false, zoomAnimation: false, zoomSnap: 0.25 });
+    printMaps.push(m);
+    const tiles = L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "国土地理院 | 道路 © OpenStreetMap contributors" }).addTo(m);
+    const list = r.numbers.map((n) => boards.get(n)).filter(Boolean);
+    const start = routeStart(plan, r), end = routeEnd(plan, r);
+    const line = r.path || [start, ...list, ...(end ? [end] : [])].map((p) => [p.lat, p.lon]);
+    L.polyline(line, { color: teamColor(i), weight: 4, opacity: 0.8 }).addTo(m);
+    list.forEach((b, idx) => L.marker([b.lat, b.lon], { icon: L.divIcon({ className: "", html: `<div class="pin ppin" style="--c:${teamColor(i)}">${idx + 1}</div>`, iconSize: [22, 22] }) }).addTo(m));
+    L.marker([start.lat, start.lon], { icon: startIcon(), zIndexOffset: 1000 }).addTo(m);
+    if (end && !samePoint(start, end)) L.marker([end.lat, end.lon], { icon: endIcon(), zIndexOffset: 900 }).addTo(m);
+    let done = false;
+    const once = () => { if (!done) { done = true; finished(); } };
+    tiles.once("load", once);
+    setTimeout(once, 10000); // 読めない画像があっても、10秒で印刷できるようにする
+    m.fitBounds([...list.map((b) => [b.lat, b.lon]), [start.lat, start.lon]], { padding: [18, 18], maxZoom: 16 });
+  }
+}
+
+function setPrintStatus(text) {
+  const el = document.getElementById("printStatus");
+  if (el) el.textContent = text;
+}
+
 /** 掲示場の記録（写真・周りの状況・かかった時間）を入れる画面。 */
 function renderNote(v) {
   setHeader("記録", "team");
@@ -1167,7 +1272,7 @@ async function pollRoom(force = false) {
     persist();
     // 入力中（担当者名など）は描き直さない
     const typing = document.activeElement?.matches?.("input[type=text], input:not([type]), textarea") || reporting;
-    if ((changed || view === "admin") && !typing && view !== "note") render();
+    if ((changed || view === "admin") && !typing && !["note", "print"].includes(view)) render();
   } catch {
     /* 圏外などは、次の確認で取り直す */
   }
@@ -1245,7 +1350,10 @@ function renderLinks(v) {
       <p class="hint">進捗・担当者名・報告を見られるURLです。班員には送らないでください。なくすと管理画面を開けなくなるので、自分あてに保存しておいてください。</p>
       <div class="row"><button class="btn outline" data-act="copyLink" data-kind="admin">管理用のURLをコピー</button></div>
     </section>` : ""}
-    <div class="row"><button class="btn outline" data-act="shareAll">全班の順番の一覧を送る</button></div>`;
+    <div class="row">
+      <button class="btn outline" data-act="print">全班を印刷・PDF</button>
+      <button class="btn outline" data-act="shareAll">全班の順番の一覧を送る</button>
+    </div>`;
 }
 
 async function pushSnapshot() {
@@ -1379,7 +1487,10 @@ function renderAdmin(v) {
       <p class="hint">リーダーの名前は「1班（山田班）」のように班の名前に入り、班員の画面にも出ます。ほかのメンバーの名前は、管理用のリンクを持っている人だけが見られます。入れると、次の人の欄が増えます（1班${MEMBERS_MAX}人まで）。</p>
     </section>
     ${reportsCard(boards, k)}
-    <div class="row"><button class="btn" data-act="links">班ごとのURL（LINE・コピー）</button></div>`;
+    <div class="row">
+      <button class="btn" data-act="links">班ごとのURL（LINE・コピー）</button>
+      <button class="btn outline" data-act="print">全班を印刷・PDF</button>
+    </div>`;
 }
 
 const actions = {
@@ -1390,6 +1501,8 @@ const actions = {
   issueTeam: async () => { if (await ensureRoom()) render(); },
   links: () => go("links"),
   startTeam: (el) => startTeam(+el.dataset.i),
+  print: (el) => { printTeam = el.dataset.i == null ? null : +el.dataset.i; go("print"); },
+  doPrint: () => window.print(),
   note: async (el) => {
     noteNumber = el.dataset.n;
     notePhotos = [];
@@ -1484,6 +1597,7 @@ $("#view").addEventListener("change", async (e) => {
     return;
   }
   if (["cond", "difficulty", "noteText"].includes(el.name)) return;
+  if (el.name === "printTeam") { printTeam = el.value === "" ? null : +el.value; render(); return; }
   if (el.matches(".stops input[type=checkbox]")) {
     setDone(el.dataset.n, el.checked);
     render();
