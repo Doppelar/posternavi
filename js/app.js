@@ -1503,12 +1503,27 @@ function leaveShare() {
 }
 
 /** 送る文（LINE・コピー用）。 */
+/** 班員への案内（班ごとのURLといっしょに送る）。 */
+const HOW_TO_TEXT = `■案内の始め方
+①このURLを開き、
+②まとめて案内を押して
+③アプリを開く
+④Googleマップダウンロード済みなら❌
+⑤後は開始
+これで案内開始です。
+
+■記録する場合は、アプリに戻り
+①貼った
+②見つからない
+③保留
+を押すだけです`;
+
 function linkMessage(kind, i = 0) {
   const room = state.room, plan = state.plan, k = plan.routes.length;
   if (kind === "admin") return `【管理用】${room.name}\n全班の進捗・担当者名・見つからない報告を見られます。班員には送らないでください。\n${shareUrl(location.href, room.id, room.adminKey)}`;
   if (kind === "all") return `【${room.name}】全班のルート\n自分の班を選んで回り、貼ったら「貼った」を押してください。\n${shareUrl(location.href, room.id)}`;
   const who = memberList(room.members?.[i]).length ? `\n${membersText(i)}` : "";
-  return `【${room.name}】${teamTitle(i, k)}${who}\n${plan.routes[i].numbers.length}か所のルートです。開くと、この班の順番がすぐ出ます。「まとめて案内」で回り、貼ったら「貼った」、見つからないときは「見つからない」を押してください。\n${teamUrl(location.href, room.id, i)}`;
+  return `【${room.name}】${teamTitle(i, k)}${who}\n${plan.routes[i].numbers.length}か所のルートです。\n\n${HOW_TO_TEXT}\n\n${teamUrl(location.href, room.id, i)}`;
 }
 
 async function copyText(text, what = "URL") {
