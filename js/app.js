@@ -7,7 +7,7 @@ import {
   DEFAULT_SNOW, SNOW_LEVELS, snowSpeed, stopCostMeters, teamColor, teamName,
 } from "./plan.js";
 import { PROJECT_NAME_MAX, clear, createProject, currentProject, deleteProject, load, loadIndex, projectOfRoom, renameProject, save, switchProject } from "./store.js";
-import { createRoom, deleteNote, fetchHistory, fetchRoom, replaceSnapshot, saveMembers, sendDone, sendMark, sendNote, sendNotice, sendResults, sendStart } from "./room.js";
+import { createRoom, deleteNote, renameRoom, fetchHistory, fetchRoom, replaceSnapshot, saveMembers, sendDone, sendMark, sendNote, sendNotice, sendResults, sendStart } from "./room.js";
 import { qrSvg } from "./qr.js";
 import { NOTICE_MAX, clockToMs, moveBoards } from "./share.js";
 import { crewText, roleLabel } from "./share.js";
@@ -587,6 +587,7 @@ function renderTeam(v) {
         ${end ? `<a class="btn wide" href="${esc(navUrl([end], mode))}" target="_blank" rel="noopener">${samePoint(end, routeStart(plan, r)) ? "出発地点へ戻る" : "終点へ向かう"}案内</a>` : ""}
         <p class="hint">お疲れさまでした。落ち着いたら、下の一覧の「記録」から、掲示板の写真や雪などの周りの状況を残してください。次の選挙の参考になります。</p>`}
     </section>
+    ${simple && rest.length > 1 ? `<button class="btn outline wide replan" data-act="replan">残りの順番を、今いる場所から出し直す</button>` : ""}
     ${simple ? "" : `<p class="muted small">${list.length}か所・${r.fromHere ? "現在地から残り" : ""}${formatRoadKm(r.distance, f)}・${formatDuration(min)}・貼った ${list.length - rest.length}か所${q.held.length ? `・保留 ${q.held.length}` : ""}${q.missing.length ? `・見つからない ${q.missing.length}` : ""}</p>
     ${started ? `<p class="muted small">出発 ${fmtTime(started)}・${rest.length ? `経過 ${fmtMinutes((Date.now() - started) / 1000)}` : `かかった時間 ${fmtMinutes((Math.max(...numbers.map((n) => state.done[n] || 0)) - started) / 1000)}`}</p>` : ""}
     ${est.known ? `<p class="muted small">前回までの実績から: 記録のある${est.known}か所で約${fmtMinutes(est.sec)}（1か所あたり約${fmtMinutes(est.perBoard)}・移動を含む）</p>` : ""}`}
@@ -1127,7 +1128,6 @@ function renderPrint(v) {
   const boards = byNumber();
   const f = factorOf(plan);
   const teams = printTeam == null || printTeam >= k ? plan.routes.map((_, i) => i) : [printTeam];
-  const today = new Date().toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric" });
   const placeName = (p, fallback) => esc(p?.label || fallback);
   v.innerHTML = `
     <section class="card noprint">
@@ -1154,7 +1154,7 @@ function renderPrint(v) {
           ${room ? `<div class="pqr">${qrOf(teamUrl(location.href, room.id, i))}<small>スマホで読むと<br>この班の画面が開きます</small></div>` : ""}
           <header class="phead">
             <h1><span class="pdot"></span>${esc(teamTitle(i, k))}<small>${esc(room?.name || "ポスター貼り")}</small></h1>
-            <p>${who ? esc(who) : "運転手 ＿＿＿＿＿＿／貼る係 ＿＿＿＿＿＿"}　／　印刷 ${today}</p>
+            <p>${who ? esc(who) : "運転手 ＿＿＿＿＿＿／貼る係 ＿＿＿＿＿＿"}　／　貼った日 ＿＿月＿＿日</p>
             <p>出発: ${placeName(start, "出発地点")}　→　${end ? (samePoint(end, start) ? "出発地点に戻る" : `終わり: ${placeName(end, "終点")}`) : "最後の掲示場で終わり"}</p>
             <p><b>${list.length}か所</b>・道のり ${formatRoadKm(r.distance, f)}・目安 ${formatDuration(min)}（${MODES[mode]?.label}${routeSnow(plan, r) !== "expert" ? `・雪道${SNOW_LEVELS[routeSnow(plan, r)]?.label}` : ""}・1か所${plan.workMin}分）</p>
           </header>
@@ -1298,8 +1298,10 @@ async function saveNote(form) {
 
 async function startShare() {
   if (!state.plan) return;
-  const today = new Date().toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" });
-  const name = prompt("共有の名前（班員の画面にも出ます）", `小諸市 ポスター貼り（${today}）`);
+  // 名前に日付は入れない（準備した日と貼る日は、同じとは限らない）
+  const p = currentProject();
+  const suggested = p && !["はじめのプロジェクト", "新しいプロジェクト"].includes(p.name) ? p.name : "小諸市 ポスター貼り";
+  const name = prompt("共有の名前（班員の画面にも出ます）", suggested);
   if (name == null) return false;
   setBusy("URLを発行しています（ルートをデータベースに保存）…");
   try {
@@ -1526,7 +1528,7 @@ function shareCard() {
     </section>`;
   }
   return `<section class="card share">
-    <h2>共有中: ${esc(room.name)}</h2>
+    <h2>共有中: ${esc(room.name)}${room.adminKey ? ` <button class="go" data-act="renameRoom">名前を変える</button>` : ""}</h2>
     <p class="hint">貼った記録は、みんなの画面に15秒ほどで反映されます。${room.checkedAt ? `最終確認 ${fmtTime(room.checkedAt)}` : ""}</p>
     <div class="row">
       <button class="btn" data-act="links">班ごとのURL（LINE・コピー）</button>
@@ -1979,6 +1981,19 @@ const actions = {
     if (!confirm("このプロジェクトの一覧・出発地点・ルート・貼った記録を消して、最初の設定に戻します。元に戻せません。よろしいですか？（ほかのプロジェクトは消えません）")) return;
     clear();
     reopen();
+  },
+  renameRoom: async () => {
+    const room = state.room;
+    const name = prompt("共有の名前（班員の画面やLINEの文に出ます）", room.name);
+    if (name == null || !name.trim()) return;
+    try {
+      room.name = (await renameRoom(room.id, room.adminKey, name)).name;
+      persist();
+      toast("名前を変えました。");
+    } catch (err) {
+      toast(err.message);
+    }
+    render();
   },
   projects: () => { projectsBack = view === "projects" ? projectsBack : view; go("projects"); },
   openProject: (el) => {

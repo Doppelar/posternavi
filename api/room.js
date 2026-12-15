@@ -199,6 +199,12 @@ async function postRoom(req, res) {
     await sql`UPDATE rooms SET members = ${JSON.stringify(members)}::jsonb WHERE id = ${id}`;
     return send(res, 200, { members, leaders: leadersOf(members) });
   }
+  if (action === "rename") {
+    const name = String(body.name || "").replace(/\s+/g, " ").trim().slice(0, LIMITS.name);
+    if (!name) return send(res, 400, { error: "名前を入れてください" });
+    await sql`UPDATE rooms SET name = ${name} WHERE id = ${id}`;
+    return send(res, 200, { name });
+  }
   if (action === "notice") {
     const text = cleanNotice(body.text) || null;
     await sql`UPDATE rooms SET notice = ${text}, notice_at = now() WHERE id = ${id}`;
