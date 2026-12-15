@@ -273,3 +273,4 @@ body[data-view="print"] main { max-width: none; }
   .ppage + .ppage { break-before: page; page-break-before: always; }
   .leaflet-control-container .leaflet-top { display: none; }
 }
+.links .crew { margin: 2px 0 0 20px; font-size: 14px; color: var(--brand); font-weight: 700; }

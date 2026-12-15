@@ -1335,7 +1335,8 @@ function renderLinks(v) {
     </section>
     <ul class="links">
       ${plan.routes.map((r, i) => `<li class="card" style="--c:${teamColor(i)}">
-        <div class="at-head"><span class="dot"></span><b>${esc(teamTitle(i, k))}</b>${membersText(i) ? `<span class="mode-tag">${esc(membersText(i))}</span>` : ""}<small class="muted">${r.numbers.length}か所</small></div>
+        <div class="at-head"><span class="dot"></span><b>${esc(teamTitle(i, k))}</b><small class="muted">${r.numbers.length}か所</small></div>
+        ${membersText(i) ? `<p class="crew">${esc(membersText(i))}</p>` : ""}
         <input class="url" readonly value="${esc(teamUrl(location.href, room.id, i))}" aria-label="${esc(teamTitle(i, k))}のURL">
         <div class="row">${sendButtons("team", i)}</div>
       </li>`).join("")}
