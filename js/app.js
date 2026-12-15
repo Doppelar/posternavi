@@ -1286,9 +1286,12 @@ async function saveNote(form) {
   try {
     await sendNote(room.id, n, sharedTeamOf(n), input, notePhotos.map(({ mime, data }) => ({ mime, data })));
     notePhotos = [];
-    toast("記録を保存しました。");
-    await loadHistory(true);
-    render();
+    // 記録したら、その掲示場は「貼った」にする（「見つからない」と報告したものは、そのまま）
+    const finished = !state.done[n] && state.marks[n]?.status !== "missing";
+    if (finished) setDone(n, true);
+    toast(finished ? "記録を保存し、貼ったにしました。" : "記録を保存しました。");
+    loadHistory(true);
+    go("team"); // 地図の画面に戻る
   } catch (err) {
     toast(`保存できませんでした。電波のよいところでもう一度押してください（${err.message}）`);
   } finally {
