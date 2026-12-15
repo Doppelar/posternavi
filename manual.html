@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>使い方 | ポスターナビ 小諸市</title>
+  <meta name="description" content="ポスターナビ（小諸市のポスター掲示場を回るアプリ）の使い方。班員の方と、管理する方向け。">
+  <meta name="theme-color" content="#145DA0">
+  <link rel="icon" href="icons/icon-192.png">
+  <style>
+    :root {
+      --brand: #145DA0; --brand-soft: #EEF5FC; --ok: #2E7D32; --warn-bg: #FFF4E0; --warn: #8A5300;
+      --text: #1B1B1B; --muted: #5F6368; --line: #DADCE0; --bg: #F4F6F8;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 124px; }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+    body {
+      margin: 0; background: var(--bg); color: var(--text); line-height: 1.75; font-size: 17px;
+      font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif;
+      -webkit-text-size-adjust: 100%;
+    }
+    header {
+      position: sticky; top: 0; z-index: 10; background: var(--brand); color: #fff;
+      display: flex; align-items: center; gap: 12px; padding: 0 16px; height: 56px;
+    }
+    header h1 { margin: 0; font-size: 18px; flex: 1; }
+    header a { color: #fff; font-weight: 700; font-size: 15px; text-decoration: none; border: 2px solid #fff; border-radius: 10px; padding: 4px 12px; }
+    nav.jump { display: flex; gap: 8px; overflow-x: auto; padding: 10px 16px; background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 56px; z-index: 9; }
+    nav.jump a { flex: none; color: var(--brand); font-weight: 700; font-size: 15px; text-decoration: none; padding: 6px 12px; border-radius: 18px; background: var(--brand-soft); }
+    main { max-width: 960px; margin: 0 auto; padding: 16px 16px 64px; }
+    .lead { font-size: 18px; }
+    .who { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 16px 0 8px; }
+    .who a { display: block; background: #fff; border: 1px solid var(--line); border-left: 6px solid var(--brand); border-radius: 14px; padding: 14px 16px; color: inherit; text-decoration: none; }
+    .who a:hover, .who a:focus-visible { border-color: var(--brand); }
+    .who b { display: block; font-size: 18px; color: var(--brand); }
+    .who span { font-size: 15px; color: var(--muted); }
+    h2.part { margin: 48px 0 4px; font-size: 26px; padding-bottom: 6px; border-bottom: 3px solid var(--brand); }
+    .part-note { color: var(--muted); margin: 0 0 16px; }
+    .step {
+      display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; align-items: start;
+      background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 20px; margin: 16px 0;
+    }
+    .step.noimg { grid-template-columns: 1fr; }
+    .step h3 { margin: 0 0 8px; font-size: 21px; display: flex; gap: 10px; align-items: baseline; }
+    .num { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--brand); color: #fff; font-size: 17px; }
+    .step p { margin: 8px 0; }
+    .step ul { margin: 8px 0; padding-left: 1.3em; }
+    .step li { margin: 4px 0; }
+    .btnname { display: inline-block; padding: 0 8px; border-radius: 6px; background: var(--brand); color: #fff; font-weight: 700; font-size: 15px; line-height: 1.7; white-space: nowrap; }
+    .btnname.ok { background: var(--ok); }
+    .btnname.line { background: #06C755; }
+    .btnname.out { background: #fff; color: var(--brand); box-shadow: inset 0 0 0 2px var(--brand); }
+    .shots { display: grid; gap: 12px; }
+    figure { margin: 0; }
+    figure img { width: 100%; height: auto; display: block; border-radius: 18px; border: 6px solid #222; background: #222; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+    figcaption { font-size: 14px; color: var(--muted); text-align: center; margin-top: 6px; }
+    .note { background: var(--warn-bg); color: var(--warn); border-radius: 10px; padding: 10px 14px; margin: 12px 0; font-size: 16px; }
+    .tip { background: var(--brand-soft); border-radius: 10px; padding: 10px 14px; margin: 12px 0; font-size: 16px; }
+    .safety { background: #FDECEA; color: #8C1D18; border-radius: 14px; padding: 14px 18px; font-weight: 700; margin: 16px 0; }
+    dl.faq { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 8px 20px; }
+    dl.faq dt { font-weight: 700; margin-top: 16px; }
+    dl.faq dt::before { content: "Q. "; color: var(--brand); }
+    dl.faq dd { margin: 4px 0 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+    dl.faq dd:last-child { border-bottom: 0; }
+    footer { text-align: center; color: var(--muted); font-size: 14px; padding: 24px 16px 48px; }
+    footer a { color: var(--brand); }
+    @media (max-width: 720px) {
+      body { font-size: 16px; }
+      .step { grid-template-columns: 1fr; padding: 16px; }
+      .shots { max-width: 300px; margin: 0 auto; width: 100%; }
+      h2.part { font-size: 22px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ポスターナビ 使い方</h1>
+    <a href="./">アプリを開く</a>
+  </header>
+  <nav class="jump" aria-label="目次">
+    <a href="#member">ポスターを貼る人</a>
+    <a href="#admin">管理する人</a>
+    <a href="#faq">困ったとき</a>
+  </nav>
+  <main>
+    <p class="lead">ポスターナビは、小諸市のポスター掲示場151か所を、班ごとに短い道のりで回るためのアプリです。だれがどこまで貼ったかは、みんなの画面と管理画面に、15秒ほどで反映されます。</p>
+    <div class="who">
+      <a href="#member"><b>ポスターを貼る人へ</b><span>LINEでURLが届いた方。開いて、案内どおりに回り、「貼った」を押すだけです。</span></a>
+      <a href="#admin"><b>管理する人へ</b><span>ルートを作り、班ごとにURLを送り、進み具合を見る方（リーダー・事務局）。</span></a>
+      <a href="#faq"><b>困ったとき</b><span>反映されない・間違えて押した・URLをなくした、など。</span></a>
+    </div>
+
+    <div class="safety">運転中はスマホを操作しないでください。停車してから、または同乗者が操作してください。写真やメモは、落ち着いてからで大丈夫です。</div>
+
+    <!-- ===================== 班員 ===================== -->
+    <h2 class="part" id="member">ポスターを貼る人へ</h2>
+    <p class="part-note">アプリを入れる必要はありません。LINEで届いたURLを開くだけです。</p>
+
+    <section class="step">
+      <div>
+        <h3><span class="num">1</span>LINEで届いたURLを開く</h3>
+        <p>管理する人から、あなたの班のURLがLINEで届きます。押すと、<b>あなたの班のルート</b>がすぐに出ます。</p>
+        <ul>
+          <li>画面のいちばん上に「1班（山田班）」のように班の名前が出ます。自分の班か確かめてください。</li>
+          <li>地図の数字は、回る順番です。「出」は出発地点です。</li>
+        </ul>
+        <div class="tip">ブラウザの「ホーム画面に追加」をしておくと、次からすぐ開けます。</div>
+      </div>
+      <div class="shots"><figure><img src="manual/08-member-open.png" alt="班のURLを開いたところ。上に地図、下に出発するボタンと次の掲示場" width="390" height="844" loading="lazy"><figcaption>URLを開いたところ</figcaption></figure></div>
+    </section>
+
+    <section class="step">
+      <div>
+        <h3><span class="num">2</span>出かけるときに「出発する」を押す</h3>
+        <p>緑の <span class="btnname ok">出発する</span> を押すと、かかった時間の記録が始まります。</p>
+        <p>押し忘れても大丈夫です。最初に「貼った」を押したときから数えます。記録した時間は、次の選挙で回る時間の目安になります。</p>
+      </div>
+    </section>
+
+    <section class="step">
+      <div>
+        <h3><span class="num">3</span>「まとめて案内」で回る</h3>
+        <p>いちばん大きい青いボタン <span class="btnname">まとめて案内（ここから10か所）</span> を押すと、Google マップが開き、次の掲示場から10か所を順番に案内します。</p>
+        <ul>
+          <li>10か所を回ったら、このアプリに戻って、もう一度「まとめて案内」を押してください。続きの10か所を案内します。</li>
+          <li>1か所だけ案内してほしいときは <span class="btnname out">この1か所だけ案内</span> を押します。</li>
+        </ul>
+      </div>
+      <div class="shots"><figure><img src="manual/09-next.png" alt="次の掲示場のカード。まとめて案内、貼った、保留して次へ、見つからない、この1か所だけ案内のボタン" width="390" height="844" loading="lazy"><figcaption>次の掲示場とボタン</figcaption></figure></div>
+    </section>
+
+    <section class="step noimg">
+      <div>
+        <h3><span class="num">4</span>貼ったら「貼った」を押す</h3>
+        <p>ポスターを貼ったら、緑の <span class="btnname ok">貼った</span> を押します。自動で次の掲示場に進みます。</p>
+        <ul>
+          <li>貼った記録は、ほかの班員の画面と管理画面に、15秒ほどで反映されます。</li>
+          <li>電波が届かないところで押しても、スマホに残しておき、つながったときに自動で送ります。</li>
+          <li>間違えて押したときは、下の一覧でその掲示場のチェックを外します。</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="step">
+      <div>
+        <h3><span class="num">5</span>見つからないとき・後回しにするとき</h3>
+        <p><b>掲示場が見つからないとき</b>は <span class="btnname out">見つからない</span> を押し、理由を選びます。わかったことがあれば補足に書いて <span class="btnname">報告して次へ</span> を押してください。管理画面に理由つきで届きます。</p>
+        <p><b>今は貼れないとき</b>（人がいる、車が停められない など）は <span class="btnname out">保留して次へ</span> を押します。ほかを回り終えると、保留した掲示場に戻って案内します。</p>
+      </div>
+      <div class="shots"><figure><img src="manual/10-missing.png" alt="見つからない理由を選ぶ画面。4つの理由と補足の欄" width="390" height="844" loading="lazy"><figcaption>「見つからない」の理由を選ぶ</figcaption></figure></div>
+    </section>
+
+    <section class="step">
+      <div>
+        <h3><span class="num">6</span>一覧から、途中や1か所だけ案内する</h3>
+        <p>地図の下に、回る順番の一覧があります。各行のボタンは次のとおりです。</p>
+        <ul>
+          <li><b>ここから</b>: その掲示場から先を、まとめて案内します（順番を飛ばしたいとき）。</li>
+          <li><b>案内</b>: その掲示場だけを案内します。</li>
+          <li><b>戻す</b>: 「見つからない」「保留」を取り消します。</li>
+          <li><b>記録</b>: 写真や周りの状況を入れます（次の手順）。</li>
+        </ul>
+        <p>貼った掲示場には、貼った時刻と、前の掲示場からかかった時間が出ます。</p>
+      </div>
+      <div class="shots"><figure><img src="manual/11-list.png" alt="回る順番の一覧。貼った、見つからない、保留の印と、記録・ここから・案内・戻すのボタン" width="390" height="844" loading="lazy"><figcaption>回る順番の一覧</figcaption></figure></div>
+    </section>
+
+    <section class="step">
+      <div>
+        <h3><span class="num">7</span>落ち着いたら「記録」を入れる</h3>
+        <p>回り終えたあとや休憩中に、一覧の <b>記録</b> から、その掲示場のことを残せます。次の選挙で回る人の参考になります。</p>
+        <ul>
+          <li><b>写真</b>（3枚まで）: 掲示板と、その周りがわかるように撮ってください。</li>
+          <li><b>周りの状況</b>: 積雪あり・凍結・駐車できる場所がない など、当てはまるものを押します。</li>
+          <li><b>貼るのにかかった時間</b>（移動を除く）: わかれば入れてください。</li>
+          <li><b>メモ</b>: 「除雪の山の裏にある」「向かいの空き地に停められる」など。</li>
+        </ul>
+        <p>最後に <span class="btnname">記録を保存</span> を押します。次の選挙では、同じ場所に「参考: 前回まで 約8分・積雪あり・写真あり」のように出ます。</p>
+        <div class="note">メモには、人の名前や電話番号などの個人の情報を書かないでください。記録は次の選挙のために残ります。</div>
+      </div>
+      <div class="shots">
+        <figure><img src="manual/12-note.png" alt="記録を入れる画面。写真、周りの状況、かかった時間、メモ" width="390" height="844" loading="lazy"><figcaption>記録を入れる</figcaption></figure>
+        <figure><img src="manual/13-note-saved.png" alt="保存した記録が、これまでの記録に写真つきで出ている" width="390" height="844" loading="lazy"><figcaption>保存すると「これまでの記録」に出ます</figcaption></figure>
+      </div>
+    </section>
+
+    <!-- ===================== 管理する人 ===================== -->
+    <h2 class="part" id="admin">管理する人へ</h2>
+    <p class="part-note">ルートを作ってURLを送る人（リーダー・事務局）向けです。パソコンでもスマホでも使えます。</p>
+
+    <section class="step">
+      <div>
+        <h3><span class="num">1</span>出発地点を決める</h3>
+        <p><a href="./">アプリ</a>を開くと、<b>小諸市のポスター掲示場151か所</b>が最初から入っています。</p>
+        <p>「出発地点」に、集まる場所の名前（例: 小諸駅、市役所）や住所を入れて <span class="btnname">探す</span> を押し、出てきた候補を選びます。<span class="btnname out">地図で選ぶ</span> や <span class="btnname out">現在地を使う</span> でも決められます。</p>
+      </div>
+      <div class="shots"><figure><img src="manual/02-start.png" alt="出発地点に小諸駅を選んだところ" width="390" height="844" loading="lazy"><figcaption>出発地点を選ぶ</figcaption></figure></div>
+    </section>
+
+    <section class="step">
+      <div>
+        <h3><span class="num">2</span>回り方と班の数を決める</h3>
+        <ul>
+          <li><b>移動手段</b>: 徒歩・自転車・車。</li>
+          <li><b>雪道・凍結に</b>: 不慣れ・普通・慣れている。不慣れほど、急な坂や細い道を避け、時間を長めに見積もります。</li>
+          <li><b>1か所の作業時間</b>: 貼るのにかかる分数の目安です。</li>
+          <li><b>何班で分けるか</b>: 班の数だけ、近い掲示場どうしをまとめて分けます。</li>
+        </ul>
+        <p>班ごとに、出発地点・終わる場所・移動手段・雪道への慣れを変えることもできます（雪道に不慣れな班には、少なめの掲示場が割り当てられます）。</p>
+        <p>決めたら <span class="btnname">ルートを探す</span> を押します。</p>
+      </div>
+      <div class="shots"><figure><img src="manual/03-settings.png" alt="回り方の設定。移動手段、雪道・凍結への慣れ、作業時間、班の数、班ごとの設定" width="390" height="844" loading="lazy"><figcaption>回り方と班ごとの設定</figcaption></figure></div>
+    </section>
+
+    <section class="step">
+      <div>
+        <h3><span class="num">3</span>ルートを確かめる</h3>
+        <p>班ごとに色分けしたルートが地図に出ます。班ごとの掲示場の数・道のり・かかる時間の目安が並びます。</p>
+        <p>直したいときは <span class="btnname out">条件を変える</span> で戻れます。前の選挙の記録がある場合は「前回までの実績から 約○時間」も出ます。</p>
+      </div>
+      <div class="shots"><figure><img src="manual/04-plan.png" alt="3班に分けたルートの地図と、班ごとの道のりと時間" width="390" height="844" loading="lazy"><figcaption>3班に分けたルート</figcaption></figure></div>
+    </section>
+
+    <section class="step">
+      <div>
+        <h3><span class="num">4</span>班ごとのURLを発行する</h3>
+        <p>ルートの画面の下の <span class="btnname">班ごとのURLを発行する</span> を押し、名前（例: 参議院選挙 ポスター貼り）を入れます。ルートがデータベースに保存され、班ごとのURLができます。</p>
+      </div>
+      <div class="shots"><figure><img src="manual/05-issue.png" alt="班ごとのURLを発行するボタン" width="390" height="844" loading="lazy"><figcaption>URLを発行する</figcaption></figure></div>
+    </section>
+
+    <section class="step">
+      <div>
+        <h3><span class="num">5</span>LINEで班ごとに送る</h3>
+        <p>「班ごとのURL」の画面で、班ごとの <span class="btnname line">LINEで送る</span> を押し、その班のグループやメンバーを選んで送ります。<span class="btnname out">コピー</span> でほかのアプリに貼り付けることもできます。</p>
+        <ul>
+          <li><b>全班共通のURL</b>: 開くと全班の一覧が出て、自分の班を選べます。</li>
+          <li><b>管理用のURL</b>: 管理画面を開くためのURLです。<b>班員には送らず、自分あてに保存</b>してください。なくすと管理画面を開けなくなります。</li>
+        </ul>
+        <div class="tip">班の順番を文字で送りたいときは、別に「全班の順番の一覧を送る」「順番の一覧を送る」もあります。</div>
+      </div>
+      <div class="shots"><figure><img src="manual/06-links.png" alt="班ごとのURLの一覧。班ごとにLINEで送るとコピーのボタン" width="390" height="844" loading="lazy"><figcaption>班ごとのURL</figcaption></figure></div>
+    </section>
+
+    <section class="step">
+      <div>
+        <h3><span class="num">6</span>担当者を登録する</h3>
+        <p><span class="btnname out">管理画面</span> を開き、班ごとに担当者の名前を入れて <span class="btnname">担当者名を保存</span> を押します。</p>
+        <ul>
+          <li>1人目は<b>リーダー</b>です。リーダーの名前から「1班（山田班）」のように班の名前がつき、班員の画面にも出ます。</li>
+          <li>2人目からはメンバーです。名前を入れると次の欄が増えます（1班6人まで）。メンバーの名前は、管理用のURLを持つ人だけが見られます。</li>
+        </ul>
+      </div>
+      <div class="shots"><figure><img src="manual/07-members.png" alt="管理画面で班ごとにリーダーとメンバーの名前を入れたところ" width="390" height="844" loading="lazy"><figcaption>リーダーとメンバーを入れる</figcaption></figure></div>
+    </section>
+
+    <section class="step">
+      <div>
+        <h3><span class="num">7</span>進み具合と報告を見る</h3>
+        <p>管理画面は15秒ごとに自動で新しくなります。</p>
+        <ul>
+          <li>全体で何か所貼ったか、班ごとの進み具合（棒グラフ）。</li>
+          <li>班ごとの出発時刻・最後に貼った時刻・かかった時間。</li>
+          <li>「見つからない」「保留」の数と、残りの掲示場。</li>
+        </ul>
+        <p>下の「見つからない・保留の報告」に、場所・班・時刻・理由が並びます。<b>地図</b> で場所を開き、片づいたら <b>報告を消す</b> を押します。</p>
+      </div>
+      <div class="shots">
+        <figure><img src="manual/14-admin.png" alt="管理画面。全体の進み具合と、班ごとの進み具合、出発と最後の時刻" width="390" height="844" loading="lazy"><figcaption>全体と班ごとの進み具合</figcaption></figure>
+        <figure><img src="manual/15-reports.png" alt="見つからない・保留の報告の一覧" width="390" height="844" loading="lazy"><figcaption>見つからない・保留の報告</figcaption></figure>
+      </div>
+    </section>
+
+    <section class="step noimg">
+      <div>
+        <h3><span class="num">8</span>途中でルートを変えたいとき</h3>
+        <p>ルートの画面で <span class="btnname out">条件を変える</span> から設定を直し、<span class="btnname">ルートを探す</span> を押します。「共有中のルートも、この計算結果に置き換えますか？」と聞かれたら「OK」を押すか、あとで <span class="btnname out">このルートで共有を更新</span> を押してください。班員の画面も15秒ほどで切り替わります。貼った記録は消えません。</p>
+      </div>
+    </section>
+
+    <!-- ===================== 困ったとき ===================== -->
+    <h2 class="part" id="faq">困ったとき</h2>
+    <dl class="faq">
+      <dt>開いたら、自分の班ではない班が出た</dt>
+      <dd>届いたURLが別の班のものかもしれません。管理する人に、自分の班のURLを送り直してもらってください。全班共通のURLなら、一覧から自分の班を選びます。</dd>
+
+      <dt>「貼った」を押したのに、ほかの人の画面に出ない</dt>
+      <dd>15秒ほど待ってください。電波が届かないところで押した記録は、スマホに残しておき、つながったときに自動で送ります。</dd>
+
+      <dt>間違えて「貼った」「見つからない」「保留」を押した</dt>
+      <dd>「貼った」は、一覧のチェックを外すと取り消せます。「見つからない」「保留」は、一覧の「戻す」で取り消せます。</dd>
+
+      <dt>Google マップが開かない・案内が始まらない</dt>
+      <dd>Google マップのアプリを入れておくと、すぐに案内が始まります。まとめて案内は10か所ずつなので、10か所回ったらアプリに戻って、もう一度押してください。</dd>
+
+      <dt>写真が保存できない</dt>
+      <dd>電波のよいところで、もう一度「記録を保存」を押してください。写真はスマホの中で小さくしてから送ります。</dd>
+
+      <dt>管理用のURLをなくした</dt>
+      <dd>管理用のURLは、だれにも取り出せません。URLを発行したスマホなら、ルートの画面の「管理画面」から開けます。そのスマホもなければ、新しくURLを発行し直してください（班員にも新しいURLを送り直すことになります）。</dd>
+
+      <dt>名前や記録は、だれが見られる？</dt>
+      <dd>リーダーの名前は班の名前に入るので、班員にも見えます。ほかのメンバーの名前は、管理用のURLを持つ人だけが見られます。写真・周りの状況・メモは、次の選挙の参考として残ります。個人の情報は書かないでください。</dd>
+
+      <dt>道路のデータが実際と違う</dt>
+      <dd>道路は OpenStreetMap のデータを使っています。新しい道や通行止めが入っていないことがあります。現地の状況を優先し、気づいたことは「記録」のメモに残してください。</dd>
+    </dl>
+  </main>
+  <footer>
+    <p><a href="./">ポスターナビ 小諸市を開く</a></p>
+    <p>地図: 国土地理院 ／ 道路: © OpenStreetMap contributors</p>
+  </footer>
+</body>
+</html>
