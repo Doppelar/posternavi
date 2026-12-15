@@ -197,8 +197,26 @@ function setHeader(title, back) {
   b.onclick = back ? () => go(back) : null;
 }
 
+/**
+ * アドレス欄を、今の役割のURLにそろえる（管理用 #r=…&k=… / 班 #r=…&t=… / 全班 #r=…）。
+ * 画面はスマホに残したものではなくURLで決まるので、ブックマークや開き直しでも同じ画面になる。
+ */
+let joining = true; // 起動時・URLが変わったときに、URLを読み終えるまでは書き換えない
+function roleHash() {
+  const r = state.room;
+  if (!r?.id) return "";
+  if (r.adminKey) return `#r=${r.id}&k=${r.adminKey}`;
+  return r.team != null ? `#r=${r.id}&t=${r.team + 1}` : `#r=${r.id}`;
+}
+function syncUrl() {
+  if (joining) return;
+  const h = roleHash();
+  if (location.hash !== h) history.replaceState(null, "", location.pathname + h);
+}
+
 function render() {
   document.body.dataset.view = view;
+  syncUrl();
   printMaps.forEach((m) => m.remove());
   printMaps = [];
   const v = $("#view");
@@ -1405,11 +1423,11 @@ async function joinFromHash() {
     location.reload(); // アドレスの #r=… は残したまま開き直す
     return true;
   }
-  history.replaceState(null, "", location.pathname); // 鍵をアドレス欄に残さない
   if (state.room?.id === link.id && (!link.adminKey || state.room.adminKey === link.adminKey)) {
     await pollRoom(true);
     if (link.team != null && link.team < state.plan.routes.length) { state.team = link.team; if (!link.adminKey) state.room.team = link.team; persist(); go("team"); }
     else if (link.adminKey) go("admin");
+    else { state.room.team = null; persist(); go("plan"); } // 全班のURL
     return true;
   }
   const fresh = currentProject();
@@ -2285,8 +2303,9 @@ if ((!state.list || state.list.name?.startsWith("見本")) && !state.room && !pa
 if (location.hash === "#projects") { history.replaceState(null, "", location.pathname); view = "projects"; }
 if (location.hash === "#admin") { history.replaceState(null, "", location.pathname); if (state.room?.adminKey && state.plan) view = "admin"; }
 render();
-joinFromHash().then((joined) => { if (!joined) pollRoom(); });
+joinFromHash().then((joined) => { joining = false; syncUrl(); if (!joined) pollRoom(); });
 window.addEventListener("hashchange", () => {
   if (location.hash === "#projects") { history.replaceState(null, "", location.pathname); go("projects"); return; }
-  joinFromHash();
+  joining = true;
+  joinFromHash().finally(() => { joining = false; syncUrl(); });
 });
