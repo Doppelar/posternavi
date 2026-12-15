@@ -105,7 +105,7 @@ test("班ごとの進み具合に、見つからない・保留の数も出す�
 test("記録: 場所の鍵・入力のそろえ方・かかった時間・前回からの見積もり", async () => {
   const { placeKey, cleanNoteInput, intervalSec, fmtMinutes, historyEstimate } = await import("../js/share.js");
   assert.equal(placeKey({ lat: 36.326549, lon: 138.42554 }), "36.3265,138.4255");
-  assert.deepEqual(cleanNoteInput({ conditions: ["凍結", "凍結", "嘘"], difficulty: "4", note: " 裏 " }), { conditions: ["凍結"], difficulty: 4, note: "裏" });
+  assert.deepEqual(cleanNoteInput({ conditions: ["敷地内にある", "敷地内にある", "凍結", "嘘"], difficulty: "4", note: " 裏 " }), { conditions: ["敷地内にある"], difficulty: 4, note: "裏" });
   assert.equal(cleanNoteInput({ difficulty: "" }).difficulty, null);
   assert.equal(cleanNoteInput({ difficulty: 6 }).difficulty, null, "5段階の外");
   assert.equal(cleanNoteInput({ difficulty: 2.5 }).difficulty, null);

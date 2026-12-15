@@ -64,8 +64,6 @@ let moveFrom = 0, moveTo = null; // 残りを付け替える班（から・へ�
 let noticeDraft = ""; // 書きかけのお知らせ
 let mapFocus = "all"; // 班の画面の地図: all = 全体、next = 次の掲示場に寄せる
 let hideDone = localStorage.getItem("pn-hide-done") === "1"; // 班の一覧で、貼り終えた掲示場を隠す
-/** その場で押す状況（見つけにくい を先頭に）。 */
-const QUICK_CONDITIONS = ["見つけにくい", ...CONDITIONS.filter((c) => c !== "見つけにくい")];
 let quick = { n: null, conds: new Set() }; // 「貼った」などの前に選んだ、その場の状況
 let projectsBack = null; // プロジェクトの画面から戻る先
 let boundary = null; // 市の境界（[[lat, lon], ...] の輪の並び）
@@ -583,8 +581,8 @@ function renderTeam(v) {
         ${simple ? "" : pastLine(next.number)}
         <a class="btn big" data-start="${i}" href="${esc(navUrl(batch, mode))}" target="_blank" rel="noopener">${batch.length > 1 ? `まとめて案内（ここから${batch.length}か所）` : "Google マップで案内"}</a>
         ${room ? `<fieldset class="quick">
-          <legend>気づいたことがあれば、先に押してください（なくてもかまいません）</legend>
-          <div class="chips">${QUICK_CONDITIONS.map((c) => `<label class="chip"><input type="checkbox" name="quick" value="${esc(c)}" ${quick.n === next.number && quick.conds.has(c) ? "checked" : ""}><span>${esc(c)}</span></label>`).join("")}</div>
+          <legend>掲示板のところで気づいたことがあれば、先に押してください（なくてもかまいません）</legend>
+          <div class="chips">${CONDITIONS.map((c) => `<label class="chip"><input type="checkbox" name="quick" value="${esc(c)}" ${quick.n === next.number && quick.conds.has(c) ? "checked" : ""}><span>${esc(c)}</span></label>`).join("")}</div>
         </fieldset>` : ""}
         <div class="row">
           <button class="btn ok" data-act="done" data-n="${esc(next.number)}">貼った</button>
@@ -597,7 +595,7 @@ function renderTeam(v) {
         ${report}`
       : `<h2>${q.missing.length ? `回り終えました（見つからない ${q.missing.length}か所）` : "この班はすべて貼り終えました"}</h2>
         ${end ? `<a class="btn wide" href="${esc(navUrl([end], mode))}" target="_blank" rel="noopener">${samePoint(end, routeStart(plan, r)) ? "出発地点へ戻る" : "終点へ向かう"}案内</a>` : ""}
-        <p class="hint">お疲れさまでした。落ち着いたら、下の一覧の「記録」から、掲示板の写真や雪などの周りの状況を残してください。次の選挙の参考になります。</p>`}
+        <p class="hint">お疲れさまでした。落ち着いたら、下の一覧の「記録」から、掲示板の写真や掲示板の状況を残してください。次の選挙の参考になります。</p>`}
     </section>
     ${simple ? "" : `<p class="muted small">${list.length}か所・${r.fromHere ? "現在地から残り" : ""}${formatRoadKm(r.distance, f)}・${formatDuration(min)}・貼った ${list.length - rest.length}か所${q.held.length ? `・保留 ${q.held.length}` : ""}${q.missing.length ? `・見つからない ${q.missing.length}` : ""}</p>
     ${started ? `<p class="muted small">出発 ${fmtTime(started)}・${rest.length ? `経過 ${fmtMinutes((Date.now() - started) / 1000)}` : `かかった時間 ${fmtMinutes((Math.max(...numbers.map((n) => state.done[n] || 0)) - started) / 1000)}`}</p>` : ""}
@@ -638,7 +636,7 @@ function renderTeam(v) {
       <button class="btn outline small" data-act="print" data-i="${i}">この班を印刷・PDF</button>
       <button class="btn outline small" data-act="share">順番の一覧を送る</button>
     </div>
-    <p class="hint">運転中は操作しないでください。停車してから、または同乗者が操作してください。写真や周りの状況は、落ち着いてから各行の「記録」で入れられます。</p>`}`;
+    <p class="hint">運転中は操作しないでください。停車してから、または同乗者が操作してください。写真や掲示板の状況は、落ち着いてから各行の「記録」で入れられます。</p>`}`;
 }
 
 /** 全体の状況（見るだけ）。班員が、ほかの班の進み具合を見る画面。 */
@@ -1250,7 +1248,7 @@ function setPrintStatus(text) {
   if (el) el.textContent = text;
 }
 
-/** 掲示場の記録（写真・周りの状況・かかった時間）を入れる画面。 */
+/** 掲示場の記録（写真・掲示板の状況・かかった時間）を入れる画面。 */
 function renderNote(v) {
   setHeader("記録", "team");
   const plan = state.plan, room = state.room;
@@ -1280,7 +1278,7 @@ function renderNote(v) {
       <p class="label">掲示板の写真（${PHOTO_LIMITS.perNote}枚まで）</p>
       <div class="thumbs" id="notephotos"></div>
       <label class="btn outline wide filebtn">写真を撮る・選ぶ<input type="file" name="photo" accept="image/*" multiple hidden></label>
-      <p class="label">周りの状況</p>
+      <p class="label">掲示板の状況</p>
       <div class="chips">${CONDITIONS.map((c) => `<label class="chip"><input type="checkbox" name="cond" value="${esc(c)}"><span>${esc(c)}</span></label>`).join("")}</div>
       <p class="label" id="diffLabel">貼る難しさ（5段階）</p>
       <div class="seg diff" role="radiogroup" aria-labelledby="diffLabel">${DIFFICULTY.map((t, k) => `<label><input type="radio" name="difficulty" value="${k + 1}"><span><b>${k + 1}</b><small>${t}</small></span></label>`).join("")}</div>
@@ -1324,7 +1322,7 @@ async function saveNote(form) {
     difficulty: Number(form.querySelector("input[name=difficulty]:checked")?.value) || null,
     note: form.noteText.value,
   };
-  if (!input.conditions.length && !input.difficulty && !input.note.trim() && !notePhotos.length) return toast("写真・周りの状況・難しさ・メモのどれかを入れてください。");
+  if (!input.conditions.length && !input.difficulty && !input.note.trim() && !notePhotos.length) return toast("写真・掲示板の状況・難しさ・メモのどれかを入れてください。");
   setBusy("記録を保存しています…");
   try {
     await sendNote(room.id, n, sharedTeamOf(n), input, notePhotos.map(({ mime, data }) => ({ mime, data })));
