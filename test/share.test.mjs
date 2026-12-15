@@ -17,11 +17,23 @@ test("共有するルートの中身を確かめる", () => {
   assert.match(snapshotProblem(t), /位置/);
 });
 
-test("担当者名は、班の数の中・40文字まで・空は消す", () => {
-  assert.deepEqual(cleanMembers({ 0: " 山田 ", 1: "", 5: "範囲外", x: "no" }, 2), { 0: "山田" });
-  assert.equal(cleanMembers({ 0: "あ".repeat(60) }, 1)[0].length, 40);
-  assert.deepEqual(cleanMembers({ 0: "a\u0007b" }, 1), { 0: "ab" }, "制御文字は除く");
+test("担当者名は班ごとに複数（1人目がリーダー）・40文字まで・空は消す", () => {
+  assert.deepEqual(cleanMembers({ 0: [" 山田 ", "", "佐藤"], 1: "", 5: ["範囲外"], x: ["no"] }, 2), { 0: ["山田", "佐藤"] });
+  assert.deepEqual(cleanMembers({ 0: "鈴木" }, 1), { 0: ["鈴木"] }, "前の形（名前1つ）も受け付ける");
+  assert.equal(cleanMembers({ 0: ["あ".repeat(60)] }, 1)[0][0].length, 40);
+  assert.equal(cleanMembers({ 0: Array.from({ length: 10 }, (_, i) => `人${i}`) }, 1)[0].length, 6);
+  assert.deepEqual(cleanMembers({ 0: ["a\u0007b", null] }, 1), { 0: ["ab"] }, "制御文字は除く");
   assert.deepEqual(cleanMembers(null, 3), {});
+});
+
+test("班の名前は、リーダーの名前から「1班（山田班）」にする", async () => {
+  const { leadersOf, teamLabel, memberList } = await import("../js/share.js");
+  assert.deepEqual(leadersOf({ 0: ["山田", "佐藤"], 2: "鈴木", 3: [] }), { 0: "山田", 2: "鈴木" });
+  assert.equal(teamLabel("1班", "山田"), "1班（山田班）");
+  assert.equal(teamLabel("2班", "青年部班"), "2班（青年部班）", "「班」は重ねない");
+  assert.equal(teamLabel("3班", undefined), "3班");
+  assert.deepEqual(memberList("鈴木"), ["鈴木"]);
+  assert.deepEqual(memberList(undefined), []);
 });
 
 test("班ごとの進み具合を数える", () => {

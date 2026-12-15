@@ -4,13 +4,13 @@
 //   POST /api/room { action: "create", name, snapshot }            → { id, adminKey }
 //   POST /api/room { action: "done", id, number, on, team }        貼った・貼っていない
 //   POST /api/room { action: "mark", id, number, status, note, team }  見つからない（理由つき）・保留・取り消し（status null）
-//   POST /api/room { action: "members", id, adminKey, members }    担当者名（管理用）
+//   POST /api/room { action: "members", id, adminKey, members }    担当者名（管理用。班 → [リーダー, メンバー, ...]）
 //   POST /api/room { action: "snapshot", id, adminKey, snapshot }  ルートを差し替える（管理用。貼った記録は残す）
 // 共有の ID を知っている人は、ルートを見て貼った記録をつけられる（リンクを渡した人だけが使う前提）。
-// 担当者名は、管理用の鍵を知っている人だけが見たり変えたりできる。
+// 担当者名は、管理用の鍵を知っている人だけが見たり変えたりできる（班の名前に使うリーダー＝1人目の名前だけは、班員にも見せる）。
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { neon } from "./_neon.js";
-import { ID_RE, KEY_RE, LIMITS, MARKS, boardNumbers, cleanMembers, cleanNote, snapshotProblem } from "../js/share.js";
+import { ID_RE, KEY_RE, LIMITS, MARKS, boardNumbers, cleanMembers, cleanNote, leadersOf, snapshotProblem } from "../js/share.js";
 
 const sql = neon(process.env.DATABASE_URL);
 const token = (n) => randomBytes(n).toString("base64url").slice(0, Math.ceil((n * 4) / 3));
@@ -60,6 +60,7 @@ async function getRoom(req, res) {
   const { done, by, marks } = await progressOf(id);
   send(res, 200, {
     id, name: row.name, updatedAt: new Date(row.updated_at).getTime(), done, by, marks, admin,
+    leaders: leadersOf(row.members), // 班の名前に使うリーダーの名前（全員に見せる）
     ...(row.snapshot ? { snapshot: row.snapshot } : {}),
     ...(admin ? { members: row.members } : {}),
   });
@@ -105,7 +106,7 @@ async function postRoom(req, res) {
   if (action === "members") {
     const members = cleanMembers(body.members, row.snapshot.plan.routes.length);
     await sql`UPDATE rooms SET members = ${JSON.stringify(members)}::jsonb WHERE id = ${id}`;
-    return send(res, 200, { members });
+    return send(res, 200, { members, leaders: leadersOf(members) });
   }
   if (action === "snapshot") {
     const problem = snapshotProblem(body.snapshot);

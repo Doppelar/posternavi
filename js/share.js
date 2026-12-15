@@ -5,6 +5,7 @@ export const LIMITS = {
   snapshotBytes: 3_000_000, // 共有するルート（一覧・順番・地図の線）の大きさの上限
   name: 60, // 共有の名前の文字数
   member: 40, // 担当者名の文字数
+  membersPerTeam: 6, // 1班に登録できる担当者の数（1人目がリーダー）
   teams: 20,
   boards: 2000,
   note: 200, // 「見つからない」の補足の文字数
@@ -37,17 +38,39 @@ export function snapshotProblem(snapshot) {
 /** 共有するルートに入っている掲示場の番号。貼った記録は、この番号だけ受け付ける。 */
 export const boardNumbers = (snapshot) => new Set((snapshot?.list?.boards || []).map((b) => b.number));
 
-/** 担当者名の入力を、保存する形（{ "0": "名前", ... }、空は消す）にそろえる。 */
+/** 1班の担当者名の並び（1人目がリーダー）。前の形（名前1つの文字）も読む。 */
+export const memberList = (v) => (Array.isArray(v) ? v : v ? [v] : []).filter((x) => typeof x === "string" && x);
+
+/** 担当者名の入力を、保存する形（{ "0": ["リーダー", "メンバー", ...], ... }、空は消す）にそろえる。 */
 export function cleanMembers(input, teams) {
   const out = {};
   if (!input || typeof input !== "object") return out;
   for (const [k, v] of Object.entries(input)) {
     const i = Number(k);
     if (!Number.isInteger(i) || i < 0 || i >= Math.min(teams, LIMITS.teams)) continue;
-    const name = String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, LIMITS.member);
-    if (name) out[i] = name;
+    const names = (Array.isArray(v) ? v : [v])
+      .map((x) => String(x ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, LIMITS.member))
+      .filter(Boolean)
+      .slice(0, LIMITS.membersPerTeam);
+    if (names.length) out[i] = names;
   }
   return out;
+}
+
+/** 班ごとのリーダー（担当者の1人目）。班の名前に使うので、班員にも見せる。 */
+export function leadersOf(members) {
+  const out = {};
+  for (const [k, v] of Object.entries(members || {})) {
+    const first = memberList(v)[0];
+    if (first) out[k] = first;
+  }
+  return out;
+}
+
+/** 班の名前（「2班」に、リーダーの名前から「（山田班）」をつける）。 */
+export function teamLabel(name, leader) {
+  if (!leader) return name;
+  return `${name}（${leader.endsWith("班") ? leader : `${leader}班`}）`;
 }
 
 /** 班ごとの進み具合（貼った数・全体の数・最後に貼った時刻・見つからない数・保留の数）。done は 番号 → 時刻（ms）。 */

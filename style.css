@@ -198,3 +198,7 @@ input.url { width: 100%; box-sizing: border-box; margin: 8px 0 0; padding: 6px 8
 .reports small { color: var(--muted); }
 .pin.missing { background: #B3261E; }
 .pin.hold { background: #E0A100; }
+.member-inputs { display: grid; gap: 6px; margin: 6px 0; }
+.member { display: flex; align-items: center; gap: 8px; }
+.member span { flex: none; width: 5.5em; font-size: 13px; font-weight: 700; color: var(--muted); }
+.member input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid #C5D0DC; border-radius: 8px; font-size: 1rem; }

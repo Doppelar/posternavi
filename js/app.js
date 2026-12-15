@@ -8,14 +8,13 @@ import {
 } from "./plan.js";
 import { clear, load, save } from "./store.js";
 import { createRoom, fetchRoom, replaceSnapshot, saveMembers, sendDone, sendMark } from "./room.js";
-import { MARKS, MISSING_REASONS, batchFrom, cleanNote, lineShareUrl, parseShareHash, routeQueue, shareUrl, teamProgress, teamUrl } from "./share.js";
+import { MARKS, MISSING_REASONS, batchFrom, cleanNote, leadersOf, lineShareUrl, memberList, parseShareHash, routeQueue, shareUrl, teamLabel, teamProgress, teamUrl } from "./share.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 const DEFAULT_SETTINGS = { mode: "driving", snow: DEFAULT_SNOW, workMin: 3, teams: 1, returnToStart: true, endFixed: false, skipDone: true, roads: true };
 const CITY = { name: "小諸市", center: [36.3275, 138.4256], zoom: 13 };
-const SAMPLE_START = { lat: 36.32653, lon: 138.42554, label: "見本の出発地点" };
 /** アプリに同梱した、小諸市のポスター掲示場の一覧（誰が開いても同じ一覧を使えるように）。 */
 const KOMORO_LIST = { url: "data/komoro-boards.csv", name: "小諸市のポスター掲示場" };
 const BUSY_TEXT = "ルートを計算しています…";
@@ -32,12 +31,13 @@ const state = {
   done: saved.done || {}, // 番号 → 貼った時刻
   marks: saved.marks || {}, // 番号 → { status: "missing"|"hold", note, at, team }（貼った以外の報告）
   team: saved.team || 0,
-  // 進捗の共有 { id, adminKey（管理用のリンクで開いたときだけ）, name, updatedAt, members（管理用のみ）, by（番号→班） }
+  // 進捗の共有 { id, adminKey（管理用のリンクで開いたときだけ）, name, updatedAt, members（管理用のみ。班→[名前…]）, leaders（班→リーダー名。全員）, by（番号→班） }
   room: saved.room || null,
 };
 /** 共有中に、まだサーバーへ届いていない記録（番号 → { kind: "done", on } か { kind: "mark", status, note }）。 */
 const pending = {};
 const POLL_MS = 15000;
+const MEMBERS_MAX = 6; // share.js の LIMITS.membersPerTeam と同じ
 let view = state.plan ? "plan" : "setup";
 let importDraft = null; // { name, table, mapping }
 let importReport = null; // { count, issues, outsideJapan }
@@ -59,6 +59,11 @@ const planEnd = (plan) => (plan.returnToStart ? plan.start : plan.end || null);
 const routeStart = (plan, r) => r.start || plan.start;
 const routeEnd = (plan, r) => (r.start ? r.end : planEnd(plan));
 const samePoint = (a, b) => !!a && !!b && a.lat === b.lat && a.lon === b.lon;
+/** 班の名前（「2班（山田班）」。リーダーは担当者の1人目）。 */
+const teamTitle = (i, k = state.plan?.routes.length || 1) =>
+  teamLabel(teamName(i, k), state.room?.leaders?.[i] || leadersOf(state.room?.members)[i]);
+/** 班の担当者名をつないだ文字（管理用のリンクで開いたときだけ）。 */
+const membersText = (i) => memberList(state.room?.members?.[i]).join("・");
 
 /** 選ぶ対象: "start"・"end"（共通）か、"team-<番号>-start"・"team-<番号>-end"（班ごと）。 */
 function teamTarget(target) {
@@ -291,9 +296,8 @@ function renderSetup(v) {
       ${report}
       ${outside ? `<p class="warn">小諸市の外にある掲示場が${outside}か所あります。道路データは市の周り約1kmまでなので、遠い掲示場は直線距離で見積もります。</p>` : ""}
       <div class="row">
-        <button class="btn" data-act="komoro">小諸市の掲示場</button>
+        <button class="btn outline" data-act="komoro">小諸市の掲示場を入れ直す</button>
         <button class="btn outline" data-act="csv">CSVを読み込む</button>
-        <button class="btn outline" data-act="sample">見本を入れる</button>
       </div>
       <p class="hint">CSV の列は「番号・掲示場名・緯度・経度」（設置場所はあれば）。見出しの名前が違っても自動で割り当てます。</p>
     </section>
@@ -412,7 +416,7 @@ function renderPlan(v) {
         const first = boards.get(r.numbers[0]);
         return `<li><button class="team" data-act="team" data-i="${i}" style="--c:${teamColor(i)}">
           <span class="dot"></span>
-          <span class="tmain"><b>${teamName(i, k)}</b>${state.room?.members?.[i] ? `<span class="mode-tag">${esc(state.room.members[i])}</span>` : ""}${mixedModes(plan) ? `<span class="mode-tag">${MODES[routeMode(plan, r)]?.label}</span>` : ""}${mixedSnow(plan) ? `<span class="mode-tag">雪道${SNOW_LEVELS[routeSnow(plan, r)]?.label}</span>` : ""}　${r.numbers.length}か所・${r.fromHere ? "残り" : ""}${formatRoadKm(r.distance, f)}・${formatDuration(min)}
+          <span class="tmain"><b>${esc(teamTitle(i, k))}</b>${membersText(i) ? `<span class="mode-tag">${esc(membersText(i))}</span>` : ""}${mixedModes(plan) ? `<span class="mode-tag">${MODES[routeMode(plan, r)]?.label}</span>` : ""}${mixedSnow(plan) ? `<span class="mode-tag">雪道${SNOW_LEVELS[routeSnow(plan, r)]?.label}</span>` : ""}　${r.numbers.length}か所・${r.fromHere ? "残り" : ""}${formatRoadKm(r.distance, f)}・${formatDuration(min)}
             <small>${left ? `残り${left}か所` : "すべて貼り終えました"}${first ? `・最初は ${esc(first.number)} ${esc(first.name)}` : ""}</small>
             ${placesVary(plan) && r.start ? `<small>${esc(r.start.label || "出発地点")} → ${r.end ? (samePoint(r.start, r.end) ? "出発地点に戻る" : esc(r.end.label || "終点")) : "どこで終えてもよい"}</small>` : ""}</span>
           <span class="chev" aria-hidden="true">›</span></button></li>`;
@@ -430,7 +434,7 @@ function renderTeam(v) {
   const i = Math.min(state.team, plan.routes.length - 1);
   const r = plan.routes[i];
   const k = plan.routes.length;
-  setHeader(teamName(i, k), "plan");
+  setHeader(teamTitle(i, k), "plan");
   const boards = byNumber();
   const numbers = r.numbers.filter((n) => boards.has(n));
   const list = numbers.map((n) => boards.get(n));
@@ -463,7 +467,7 @@ function renderTeam(v) {
   v.innerHTML = `
     <section class="card next" style="--c:${teamColor(i)}">
       ${next ? `
-        <p class="label">${q.revisit ? "保留していた掲示場" : "次の掲示場"}（${pos} / ${list.length}）${room?.members?.[i] ? `・${esc(room.members[i])}` : ""}</p>
+        <p class="label">${q.revisit ? "保留していた掲示場" : "次の掲示場"}（${pos} / ${list.length}）${membersText(i) ? `・${esc(membersText(i))}` : ""}</p>
         <h2>${esc(next.number)}　${esc(next.name)}</h2>
         ${next.address ? `<p class="muted">${esc(next.address)}</p>` : ""}
         ${markTag(next.number)}
@@ -806,29 +810,13 @@ async function applyKomoroList({ ask = true } = {}) {
   render();
 }
 
-async function applySample() {
-  if (!confirmReplace()) return;
-  try {
-    const res = await fetch("data/sample.csv");
-    const table = C.readTable(await res.arrayBuffer());
-    const { boards } = C.buildBoards(table, C.autoMapping(table.headers, table.rows));
-    applyList("見本（架空の掲示場）", boards, null);
-    if (!state.start || !inCity(state.start)) state.start = SAMPLE_START;
-    persist();
-    toast("見本を入れました。位置は架空です。");
-    render();
-  } catch {
-    toast("見本を読めませんでした。");
-  }
-}
-
 // ---------- 送る ----------
 function teamText(i) {
   const plan = state.plan;
   const r = plan.routes[i];
   const boards = byNumber();
   return routeText({
-    title: teamName(i, plan.routes.length),
+    title: teamTitle(i, plan.routes.length),
     boards: r.numbers.map((n) => boards.get(n)).filter(Boolean),
     distance: r.distance,
     minutes: estimateMinutes(r.distance, r.fromHere ? remaining(r.numbers, state.done).length : r.numbers.length, routeMode(plan, r), plan.workMin, factorOf(plan), routeSnow(plan, r)),
@@ -931,7 +919,7 @@ async function startShare() {
   setBusy("URLを発行しています（ルートをデータベースに保存）…");
   try {
     const { id, adminKey } = await createRoom(name, snapshotOf());
-    state.room = { id, adminKey, name: name.trim() || "ポスター貼り", updatedAt: Date.now(), members: {}, by: {} };
+    state.room = { id, adminKey, name: name.trim() || "ポスター貼り", updatedAt: Date.now(), members: {}, leaders: {}, by: {} };
     // この端末でつけていた貼った記録も送る
     for (const n of Object.keys(state.done)) pending[n] = { kind: "done", on: true };
     for (const [n, m] of Object.entries(state.marks)) if (!state.done[n]) pending[n] = { kind: "mark", status: m.status, note: m.note };
@@ -966,7 +954,7 @@ async function joinFromHash() {
     if (link.adminKey && !data.admin) toast("管理用の鍵が合わないので、班員として開きました。");
     state.list = data.snapshot.list;
     state.plan = data.snapshot.plan;
-    state.room = { id: link.id, adminKey: data.admin ? link.adminKey : null, name: data.name, updatedAt: data.updatedAt, members: data.members || {}, by: data.by || {} };
+    state.room = { id: link.id, adminKey: data.admin ? link.adminKey : null, name: data.name, updatedAt: data.updatedAt, members: data.members || {}, leaders: data.leaders || {}, by: data.by || {} };
     state.done = data.done;
     state.marks = data.marks || {};
     const team = link.team != null && link.team < state.plan.routes.length ? link.team : null;
@@ -1001,6 +989,7 @@ async function pollRoom(force = false) {
       toast("共有のルートが新しくなりました。");
     }
     room.name = lite.name;
+    if (lite.leaders && JSON.stringify(lite.leaders) !== JSON.stringify(room.leaders || {})) { room.leaders = lite.leaders; changed = true; }
     if (lite.members && JSON.stringify(lite.members) !== JSON.stringify(room.members)) { room.members = lite.members; changed = true; }
     if (applyServerDone(lite.done, lite.by, lite.marks)) changed = true;
     room.checkedAt = Date.now();
@@ -1027,8 +1016,8 @@ function linkMessage(kind, i = 0) {
   const room = state.room, plan = state.plan, k = plan.routes.length;
   if (kind === "admin") return `【管理用】${room.name}\n全班の進捗・担当者名・見つからない報告を見られます。班員には送らないでください。\n${shareUrl(location.href, room.id, room.adminKey)}`;
   if (kind === "all") return `【${room.name}】全班のルート\n自分の班を選んで回り、貼ったら「貼った」を押してください。\n${shareUrl(location.href, room.id)}`;
-  const who = room.members?.[i] ? `（${room.members[i]}）` : "";
-  return `【${room.name}】${teamName(i, k)}${who}\n${plan.routes[i].numbers.length}か所のルートです。開くと、この班の順番がすぐ出ます。「まとめて案内」で回り、貼ったら「貼った」、見つからないときは「見つからない」を押してください。\n${teamUrl(location.href, room.id, i)}`;
+  const who = memberList(room.members?.[i]).length > 1 ? `\n担当: ${membersText(i)}` : "";
+  return `【${room.name}】${teamTitle(i, k)}${who}\n${plan.routes[i].numbers.length}か所のルートです。開くと、この班の順番がすぐ出ます。「まとめて案内」で回り、貼ったら「貼った」、見つからないときは「見つからない」を押してください。\n${teamUrl(location.href, room.id, i)}`;
 }
 
 async function copyText(text, what = "URL") {
@@ -1069,8 +1058,8 @@ function renderLinks(v) {
     </section>
     <ul class="links">
       ${plan.routes.map((r, i) => `<li class="card" style="--c:${teamColor(i)}">
-        <div class="at-head"><span class="dot"></span><b>${teamName(i, k)}</b>${room.members?.[i] ? `<span class="mode-tag">${esc(room.members[i])}</span>` : ""}<small class="muted">${r.numbers.length}か所</small></div>
-        <input class="url" readonly value="${esc(teamUrl(location.href, room.id, i))}" aria-label="${teamName(i, k)}のURL">
+        <div class="at-head"><span class="dot"></span><b>${esc(teamTitle(i, k))}</b>${membersText(i) ? `<span class="mode-tag">${esc(membersText(i))}</span>` : ""}<small class="muted">${r.numbers.length}か所</small></div>
+        <input class="url" readonly value="${esc(teamUrl(location.href, room.id, i))}" aria-label="${esc(teamTitle(i, k))}のURL">
         <div class="row">${sendButtons("team", i)}</div>
       </li>`).join("")}
     </ul>
@@ -1104,10 +1093,11 @@ async function pushSnapshot() {
 async function saveMemberNames() {
   const room = state.room;
   const members = {};
-  document.querySelectorAll("input[name=member]").forEach((el) => { members[el.dataset.i] = el.value; });
+  document.querySelectorAll("input[name=member]").forEach((el) => { (members[el.dataset.i] ??= [])[+el.dataset.j] = el.value; });
   try {
     const res = await saveMembers(room.id, room.adminKey, members);
     room.members = res.members;
+    room.leaders = res.leaders || leadersOf(res.members);
     persist();
     toast("担当者名を保存しました。");
   } catch (err) {
@@ -1143,6 +1133,19 @@ function shareCard() {
   </section>`;
 }
 
+/** 班の担当者の入力欄（1人目がリーダー。最低2人分、入れた人数より1つ多く、最大 LIMITS.membersPerTeam）。 */
+function memberInputs(i, k) {
+  const names = memberList(state.room?.members?.[i]);
+  const slots = Math.min(MEMBERS_MAX, Math.max(2, names.length + 1));
+  return Array.from({ length: slots }, (_, j) => memberSlot(i, k, j, names[j])).join("");
+}
+
+function memberSlot(i, k, j, name = "") {
+  const role = j === 0 ? "リーダー" : `メンバー${j}`;
+  return `<label class="member"><span>${role}</span>
+    <input name="member" data-i="${i}" data-j="${j}" maxlength="40" placeholder="${j === 0 ? "リーダーの名前（班の名前になります）" : "名前"}" value="${esc(name)}" aria-label="${teamName(i, k)}の${role}"></label>`;
+}
+
 /** 管理画面の、見つからない・保留の報告の一覧（新しい順）。 */
 function reportsCard(boards, k) {
   const items = Object.entries(state.marks)
@@ -1157,7 +1160,7 @@ function reportsCard(boards, k) {
         return `<li style="--c:${teamColor(t >= 0 ? t : 0)}">
           <span class="mark ${m.status}">${MARKS[m.status]}</span>
           <b>${esc(n)} ${esc(boards.get(n)?.name || "")}</b>
-          <small>${t >= 0 ? teamName(t, k) : ""}${m.at ? `・${fmtTime(m.at)}` : ""}</small>
+          <small>${t >= 0 ? esc(teamTitle(t, k)) : ""}${m.at ? `・${fmtTime(m.at)}` : ""}</small>
           ${m.note ? `<p class="small">${esc(m.note)}</p>` : ""}
           <span class="golinks">
             ${boards.get(n) ? `<a class="go" href="${esc(navUrl([boards.get(n)]))}" target="_blank" rel="noopener">地図</a>` : ""}
@@ -1192,8 +1195,8 @@ function renderAdmin(v) {
           const p = prog[i];
           const rest = r.numbers.filter((n) => !state.done[n]);
           return `<li style="--c:${teamColor(i)}">
-            <div class="at-head"><span class="dot"></span><b>${teamName(i, k)}</b>
-              <input name="member" data-i="${i}" maxlength="40" placeholder="担当者の名前" value="${esc(room.members?.[i] || "")}" aria-label="${teamName(i, k)}の担当者"></div>
+            <div class="at-head"><span class="dot"></span><b>${esc(teamTitle(i, k))}</b></div>
+            <div class="member-inputs">${memberInputs(i, k)}</div>
             <div class="bar"><span style="width:${pct(p.done, p.total)}%"></span></div>
             <p class="small">${p.done} / ${p.total}か所（${pct(p.done, p.total)}%）${p.last ? `・最後に貼ったのは ${fmtTime(p.last)}` : "・まだ貼っていません"}${p.missing ? `・<span class="mark missing">見つからない ${p.missing}</span>` : ""}${p.hold ? `・<span class="mark hold">保留 ${p.hold}</span>` : ""}</p>
             ${rest.length ? `<details><summary>残り${rest.length}か所</summary><ul class="rest">${rest.map((n) => `<li>${esc(n)} ${esc(boards.get(n)?.name || "")}</li>`).join("")}</ul></details>` : `<p class="small good">すべて貼り終えました</p>`}
@@ -1201,7 +1204,7 @@ function renderAdmin(v) {
         }).join("")}
       </ul>
       <button class="btn wide" data-act="saveMembers">担当者名を保存</button>
-      <p class="hint">担当者名は、管理用のリンクを持っている人だけが見られます。</p>
+      <p class="hint">リーダーの名前は「1班（山田班）」のように班の名前に入り、班員の画面にも出ます。ほかのメンバーの名前は、管理用のリンクを持っている人だけが見られます。入れると、次の人の欄が増えます（1班${MEMBERS_MAX}人まで）。</p>
     </section>
     ${reportsCard(boards, k)}
     <div class="row"><button class="btn" data-act="links">班ごとのURL（LINE・コピー）</button></div>`;
@@ -1209,7 +1212,6 @@ function renderAdmin(v) {
 
 const actions = {
   csv: () => $("#csvfile").click(),
-  sample: applySample,
   komoro: () => applyKomoroList(),
   startShare,
   issueLinks: async () => { if (await ensureRoom()) go("links"); },
@@ -1343,6 +1345,15 @@ $("#view").addEventListener("submit", (e) => {
 });
 
 $("#view").addEventListener("input", (e) => {
+  if (e.target.name === "member") {
+    // 最後の欄に名前を入れたら、次の人の欄を足す
+    const box = e.target.closest(".member-inputs");
+    const inputs = box.querySelectorAll("input[name=member]");
+    if (e.target === inputs[inputs.length - 1] && e.target.value.trim() && inputs.length < MEMBERS_MAX) {
+      box.insertAdjacentHTML("beforeend", memberSlot(+e.target.dataset.i, state.plan.routes.length, inputs.length));
+    }
+    return;
+  }
   const form = e.target.closest("form[data-form=search]");
   if (form && e.target.name === "q") searchLocal(form.dataset.target, e.target.value);
 });
@@ -1368,7 +1379,11 @@ fetch("data/komoro-boundary.json")
   .catch(() => { /* 境界がなくても動く（市の外の警告と境界線が出ないだけ） */ });
 
 // 一覧がまだなければ、小諸市の掲示場を入れておく（スマホを変えても、ほかの人が開いても同じ一覧から始められる）
-if (!state.list && !parseShareHash(location.hash)) applyKomoroList({ ask: false });
+// 前に「見本」を入れていた端末も、小諸市の掲示場に切り替える
+if ((!state.list || state.list.name?.startsWith("見本")) && !state.room && !parseShareHash(location.hash)) {
+  if (state.list) { state.plan = null; state.done = {}; state.marks = {}; view = "setup"; }
+  applyKomoroList({ ask: false });
+}
 
 render();
 joinFromHash().then((joined) => { if (!joined) pollRoom(); });
