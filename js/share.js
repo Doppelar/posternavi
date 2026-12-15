@@ -163,7 +163,7 @@ export const placeKey = (b) => `${(+b.lat).toFixed(4)},${(+b.lon).toFixed(4)}`;
 
 /** 周りの状況の選択肢。 */
 // 掲示場（掲示板）の状況。道路の状況ではなく、その掲示板のところのこと。前の版の記録にある「積雪あり」「凍結」などは、表示だけ残る
-export const CONDITIONS = ["見つけにくい", "敷地内にある", "駐車できる場所がない", "道が狭い", "除雪されていない"];
+export const CONDITIONS = ["見つけにくい", "敷地内にある", "駐車できる場所がない", "道が狭い", "除雪されていない", "その他"];
 /** 貼る難しさ（5段階。1 がいちばん簡単）。 */
 export const DIFFICULTY = ["とても簡単", "簡単", "普通", "難しい", "とても難しい"];
 export const PHOTO_LIMITS = { perNote: 3, bytes: 900_000, mimes: ["image/jpeg", "image/webp", "image/png"] };
