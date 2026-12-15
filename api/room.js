@@ -4,7 +4,7 @@
 //   POST /api/room { action: "create", name, snapshot }            → { id, adminKey }
 //   POST /api/room { action: "done", id, number, on, team }        貼った・貼っていない
 //   POST /api/room { action: "mark", id, number, status, note, team }  見つからない（理由つき）・保留・取り消し（status null）
-//   POST /api/room { action: "members", id, adminKey, members }    担当者名（管理用。班 → [リーダー, メンバー, ...]）
+//   POST /api/room { action: "members", id, adminKey, members }    担当者名（管理用。班 → [運転手, 貼る係, ...]）
 //   POST /api/room { action: "snapshot", id, adminKey, snapshot }  ルートを差し替える（管理用。貼った記録は残す）
 //   POST /api/room { action: "start", id, team }                     班が出発した（かかった時間の記録の始まり）
 //   POST /api/room { action: "note", id, number, team, conditions, difficulty(1〜5), note, photos: [{ mime, data(base64) }] }
@@ -12,7 +12,7 @@
 //   POST /api/room { action: "deleteNote", id, noteId }              この共有で入れた記録を消す
 //   POST /api/room { action: "history", places, room }               場所ごとの記録と、前回までのかかった時間（共有の ID なしで読める）
 // 共有の ID を知っている人は、ルートを見て貼った記録をつけられる（リンクを渡した人だけが使う前提）。
-// 担当者名は、管理用の鍵を知っている人だけが見たり変えたりできる（班の名前に使うリーダー＝1人目の名前だけは、班員にも見せる）。
+// 担当者名は、管理用の鍵を知っている人だけが見たり変えたりできる（班の名前に使う運転手＝1人目の名前だけは、班員にも見せる）。
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { neon } from "./_neon.js";
 import { ID_RE, KEY_RE, LIMITS, MARKS, boardNumbers, cleanMembers, cleanNote, cleanNoteInput, intervalSec, leadersOf, placeKey, PHOTO_LIMITS, snapshotProblem } from "../js/share.js";
@@ -107,7 +107,7 @@ async function getRoom(req, res) {
   send(res, 200, {
     starts: starts || {}, took,
     id, name: row.name, updatedAt: new Date(row.updated_at).getTime(), done, by, marks, admin,
-    leaders: leadersOf(row.members), // 班の名前に使うリーダーの名前（全員に見せる）
+    leaders: leadersOf(row.members), // 班の名前に使う運転手の名前（全員に見せる）
     ...(row.snapshot ? { snapshot: row.snapshot } : {}),
     ...(admin ? { members: row.members } : {}),
   });

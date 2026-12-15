@@ -8,6 +8,7 @@ import {
 } from "./plan.js";
 import { clear, load, save } from "./store.js";
 import { createRoom, deleteNote, fetchHistory, fetchRoom, replaceSnapshot, saveMembers, sendDone, sendMark, sendNote, sendStart } from "./room.js";
+import { crewText, roleLabel } from "./share.js";
 import { CONDITIONS, DIFFICULTY, PHOTO_LIMITS, fmtDifficulty, fmtMinutes, historyEstimate, placeKey } from "./share.js";
 import { MARKS, MISSING_REASONS, batchFrom, cleanNote, leadersOf, lineShareUrl, memberList, parseShareHash, routeQueue, shareUrl, teamLabel, teamProgress, teamUrl } from "./share.js";
 
@@ -32,7 +33,7 @@ const state = {
   done: saved.done || {}, // 番号 → 貼った時刻
   marks: saved.marks || {}, // 番号 → { status: "missing"|"hold", note, at, team }（貼った以外の報告）
   team: saved.team || 0,
-  // 進捗の共有 { id, adminKey（管理用のリンクで開いたときだけ）, name, updatedAt, members（管理用のみ。班→[名前…]）, leaders（班→リーダー名。全員）, by（番号→班） }
+  // 進捗の共有 { id, adminKey（管理用のリンクで開いたときだけ）, name, updatedAt, members（管理用のみ。班→[名前…]）, leaders（班→運転手の名前。全員）, by（番号→班） }
   room: saved.room || null,
 };
 /** 共有中に、まだサーバーへ届いていない記録（番号 → { kind: "done", on } か { kind: "mark", status, note }）。 */
@@ -65,11 +66,11 @@ const planEnd = (plan) => (plan.returnToStart ? plan.start : plan.end || null);
 const routeStart = (plan, r) => r.start || plan.start;
 const routeEnd = (plan, r) => (r.start ? r.end : planEnd(plan));
 const samePoint = (a, b) => !!a && !!b && a.lat === b.lat && a.lon === b.lon;
-/** 班の名前（「2班（山田班）」。リーダーは担当者の1人目）。 */
+/** 班の名前（「2班（山田班）」。運転手＝担当者の1人目の名前から）。 */
 const teamTitle = (i, k = state.plan?.routes.length || 1) =>
   teamLabel(teamName(i, k), state.room?.leaders?.[i] || leadersOf(state.room?.members)[i]);
 /** 班の担当者名をつないだ文字（管理用のリンクで開いたときだけ）。 */
-const membersText = (i) => memberList(state.room?.members?.[i]).join("・");
+const membersText = (i) => crewText(memberList(state.room?.members?.[i]));
 
 /** 選ぶ対象: "start"・"end"（共通）か、"team-<番号>-start"・"team-<番号>-end"（班ごと）。 */
 function teamTarget(target) {
@@ -1038,11 +1039,11 @@ function renderPrint(v) {
         const mode = routeMode(plan, r);
         const min = estimateMinutes(r.distance, r.numbers.length, mode, plan.workMin, f, routeSnow(plan, r));
         const start = routeStart(plan, r), end = routeEnd(plan, r);
-        const who = membersText(i) || room?.leaders?.[i] || "";
+        const who = membersText(i) || (room?.leaders?.[i] ? `運転手 ${room.leaders[i]}` : "");
         return `<section class="ppage" style="--c:${teamColor(i)}">
           <header class="phead">
             <h1><span class="pdot"></span>${esc(teamTitle(i, k))}<small>${esc(room?.name || "ポスター貼り")}</small></h1>
-            <p>担当: ${who ? esc(who) : "＿＿＿＿＿＿＿＿＿＿"}　／　印刷 ${today}</p>
+            <p>${who ? esc(who) : "運転手 ＿＿＿＿＿＿／貼る係 ＿＿＿＿＿＿"}　／　印刷 ${today}</p>
             <p>出発: ${placeName(start, "出発地点")}　→　${end ? (samePoint(end, start) ? "出発地点に戻る" : `終わり: ${placeName(end, "終点")}`) : "最後の掲示場で終わり"}</p>
             <p><b>${list.length}か所</b>・道のり ${formatRoadKm(r.distance, f)}・目安 ${formatDuration(min)}（${MODES[mode]?.label}${routeSnow(plan, r) !== "expert" ? `・雪道${SNOW_LEVELS[routeSnow(plan, r)]?.label}` : ""}・1か所${plan.workMin}分）</p>
           </header>
@@ -1292,7 +1293,7 @@ function linkMessage(kind, i = 0) {
   const room = state.room, plan = state.plan, k = plan.routes.length;
   if (kind === "admin") return `【管理用】${room.name}\n全班の進捗・担当者名・見つからない報告を見られます。班員には送らないでください。\n${shareUrl(location.href, room.id, room.adminKey)}`;
   if (kind === "all") return `【${room.name}】全班のルート\n自分の班を選んで回り、貼ったら「貼った」を押してください。\n${shareUrl(location.href, room.id)}`;
-  const who = memberList(room.members?.[i]).length > 1 ? `\n担当: ${membersText(i)}` : "";
+  const who = memberList(room.members?.[i]).length ? `\n${membersText(i)}` : "";
   return `【${room.name}】${teamTitle(i, k)}${who}\n${plan.routes[i].numbers.length}か所のルートです。開くと、この班の順番がすぐ出ます。「まとめて案内」で回り、貼ったら「貼った」、見つからないときは「見つからない」を押してください。\n${teamUrl(location.href, room.id, i)}`;
 }
 
@@ -1412,7 +1413,7 @@ function shareCard() {
   </section>`;
 }
 
-/** 班の担当者の入力欄（1人目がリーダー。最低2人分、入れた人数より1つ多く、最大 LIMITS.membersPerTeam）。 */
+/** 班の担当者の入力欄（1人目が運転手、2人目からが貼る係。最低2人分、入れた人数より1つ多く、最大 LIMITS.membersPerTeam）。 */
 function memberInputs(i, k) {
   const names = memberList(state.room?.members?.[i]);
   const slots = Math.min(MEMBERS_MAX, Math.max(2, names.length + 1));
@@ -1420,9 +1421,9 @@ function memberInputs(i, k) {
 }
 
 function memberSlot(i, k, j, name = "") {
-  const role = j === 0 ? "リーダー" : `メンバー${j}`;
+  const role = roleLabel(j);
   return `<label class="member"><span>${role}</span>
-    <input name="member" data-i="${i}" data-j="${j}" maxlength="40" placeholder="${j === 0 ? "リーダーの名前（班の名前になります）" : "名前"}" value="${esc(name)}" aria-label="${teamName(i, k)}の${role}"></label>`;
+    <input name="member" data-i="${i}" data-j="${j}" maxlength="40" placeholder="${j === 0 ? "運転手の名前（班の名前になります）" : "貼る人の名前"}" value="${esc(name)}" aria-label="${teamName(i, k)}の${role}"></label>`;
 }
 
 /** 管理画面の、見つからない・保留の報告の一覧（新しい順）。 */
@@ -1484,7 +1485,7 @@ function renderAdmin(v) {
         }).join("")}
       </ul>
       <button class="btn wide" data-act="saveMembers">担当者名を保存</button>
-      <p class="hint">リーダーの名前は「1班（山田班）」のように班の名前に入り、班員の画面にも出ます。ほかのメンバーの名前は、管理用のリンクを持っている人だけが見られます。入れると、次の人の欄が増えます（1班${MEMBERS_MAX}人まで）。</p>
+      <p class="hint">1人目は運転手、2人目からは貼る係です。運転手の名前は「1班（山田班）」のように班の名前に入り、班員の画面にも出ます。貼る係の名前は、管理用のリンクを持っている人だけが見られます。名前を入れると、次の人の欄が増えます（1班${MEMBERS_MAX}人まで）。</p>
     </section>
     ${reportsCard(boards, k)}
     <div class="row">

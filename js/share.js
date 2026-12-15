@@ -5,7 +5,7 @@ export const LIMITS = {
   snapshotBytes: 3_000_000, // 共有するルート（一覧・順番・地図の線）の大きさの上限
   name: 60, // 共有の名前の文字数
   member: 40, // 担当者名の文字数
-  membersPerTeam: 6, // 1班に登録できる担当者の数（1人目がリーダー）
+  membersPerTeam: 6, // 1班に登録できる担当者の数（1人目が運転手、2人目からが貼る係）
   teams: 20,
   boards: 2000,
   note: 200, // 「見つからない」の補足の文字数
@@ -38,10 +38,10 @@ export function snapshotProblem(snapshot) {
 /** 共有するルートに入っている掲示場の番号。貼った記録は、この番号だけ受け付ける。 */
 export const boardNumbers = (snapshot) => new Set((snapshot?.list?.boards || []).map((b) => b.number));
 
-/** 1班の担当者名の並び（1人目がリーダー）。前の形（名前1つの文字）も読む。 */
+/** 1班の担当者名の並び（1人目が運転手、2人目からが貼る係）。前の形（名前1つの文字）も読む。 */
 export const memberList = (v) => (Array.isArray(v) ? v : v ? [v] : []).filter((x) => typeof x === "string" && x);
 
-/** 担当者名の入力を、保存する形（{ "0": ["リーダー", "メンバー", ...], ... }、空は消す）にそろえる。 */
+/** 担当者名の入力を、保存する形（{ "0": ["運転手", "貼る係", ...], ... }、空は消す）にそろえる。 */
 export function cleanMembers(input, teams) {
   const out = {};
   if (!input || typeof input !== "object") return out;
@@ -57,7 +57,7 @@ export function cleanMembers(input, teams) {
   return out;
 }
 
-/** 班ごとのリーダー（担当者の1人目）。班の名前に使うので、班員にも見せる。 */
+/** 班ごとの運転手（担当者の1人目）。班の名前に使うので、班員にも見せる（互換のため leaders と呼ぶ）。 */
 export function leadersOf(members) {
   const out = {};
   for (const [k, v] of Object.entries(members || {})) {
@@ -67,7 +67,16 @@ export function leadersOf(members) {
   return out;
 }
 
-/** 班の名前（「2班」に、リーダーの名前から「（山田班）」をつける）。 */
+/** 班の担当の呼び方（1人目が運転手、2人目からが貼る係）。 */
+export const roleLabel = (j) => (j === 0 ? "運転手" : `貼る係${j}`);
+
+/** 班の担当者を「運転手 山田／貼る係 佐藤・鈴木」の形にする。 */
+export function crewText(names) {
+  const [driver, ...posters] = (names || []).filter(Boolean);
+  return [driver ? `運転手 ${driver}` : "", posters.length ? `貼る係 ${posters.join("・")}` : ""].filter(Boolean).join("／");
+}
+
+/** 班の名前（「2班」に、運転手の名前から「（山田班）」をつける）。 */
 export function teamLabel(name, leader) {
   if (!leader) return name;
   return `${name}（${leader.endsWith("班") ? leader : `${leader}班`}）`;

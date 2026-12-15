@@ -26,7 +26,16 @@ test("担当者名は班ごとに複数（1人目がリーダー）・40文字�
   assert.deepEqual(cleanMembers(null, 3), {});
 });
 
-test("班の名前は、リーダーの名前から「1班（山田班）」にする", async () => {
+test("班の担当は運転手と貼る係。班の名前は運転手の名前から", async () => {
+  const { crewText, roleLabel } = await import("../js/share.js");
+  assert.equal(roleLabel(0), "運転手");
+  assert.equal(roleLabel(2), "貼る係2");
+  assert.equal(crewText(["山田", "佐藤", "鈴木"]), "運転手 山田／貼る係 佐藤・鈴木");
+  assert.equal(crewText(["山田"]), "運転手 山田");
+  assert.equal(crewText([]), "");
+});
+
+test("班の名前は、運転手の名前から「1班（山田班）」にする", async () => {
   const { leadersOf, teamLabel, memberList } = await import("../js/share.js");
   assert.deepEqual(leadersOf({ 0: ["山田", "佐藤"], 2: "鈴木", 3: [] }), { 0: "山田", 2: "鈴木" });
   assert.equal(teamLabel("1班", "山田"), "1班（山田班）");
