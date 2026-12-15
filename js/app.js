@@ -6,7 +6,7 @@ import {
   LOADS, MAX_TEAMS, MODES, ROAD_FACTOR, estimateMinutes, formatDuration, formatRoadKm, remaining, routeText,
   DEFAULT_SNOW, SNOW_LEVELS, snowSpeed, stopCostMeters, teamColor, teamName,
 } from "./plan.js";
-import { clear, load, save } from "./store.js";
+import { PROJECT_NAME_MAX, clear, createProject, currentProject, deleteProject, load, loadIndex, projectOfRoom, renameProject, save, switchProject } from "./store.js";
 import { createRoom, deleteNote, fetchHistory, fetchRoom, replaceSnapshot, saveMembers, sendDone, sendMark, sendNote, sendNotice, sendResults, sendStart } from "./room.js";
 import { qrSvg } from "./qr.js";
 import { NOTICE_MAX, clockToMs, moveBoards } from "./share.js";
@@ -61,6 +61,7 @@ let moveFrom = 0, moveTo = null; // 残りを付け替える班（から・へ�
 let noticeDraft = ""; // 書きかけのお知らせ
 let mapFocus = "all"; // 班の画面の地図: all = 全体、next = 次の掲示場に寄せる
 let hideDone = localStorage.getItem("pn-hide-done") === "1"; // 班の一覧で、貼り終えた掲示場を隠す
+let projectsBack = null; // プロジェクトの画面から戻る先
 let boundary = null; // 市の境界（[[lat, lon], ...] の輪の並び）
 
 /** 市の中か（境界を読めていないときは中として扱う）。 */
@@ -177,6 +178,7 @@ const fmtLatLon = (p) => `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`;
 // ---------- 画面 ----------
 function setHeader(title, back) {
   $("#htitle").textContent = title;
+  $("#hproj").hidden = view === "projects";
   const b = $("#hback");
   b.hidden = !back;
   b.onclick = back ? () => go(back) : null;
@@ -187,7 +189,7 @@ function render() {
   printMaps.forEach((m) => m.remove());
   printMaps = [];
   const v = $("#view");
-  ({ setup: renderSetup, import: renderImport, plan: renderPlan, team: renderTeam, pick: renderPick, admin: renderAdmin, links: renderLinks, note: renderNote, print: renderPrint, bulk: renderBulk, move: renderMove })[view](v);
+  ({ projects: renderProjects, setup: renderSetup, import: renderImport, plan: renderPlan, team: renderTeam, pick: renderPick, admin: renderAdmin, links: renderLinks, note: renderNote, print: renderPrint, bulk: renderBulk, move: renderMove })[view](v);
   updateMap();
   if (["plan", "team", "note", "admin"].includes(view)) loadHistory();
 }
@@ -300,6 +302,50 @@ function teamPlacesCard() {
 
 const stepBadge = (n, ok) => `<span class="step${ok ? " ok" : ""}" aria-label="${n}${ok ? "（済み）" : ""}">${ok ? "✓" : n}</span>`;
 
+/** いま開いているプロジェクトの名前（押すとプロジェクトの画面へ）。 */
+function projectLine() {
+  const p = currentProject();
+  return `<button class="projline" data-act="projects"><span class="muted small">プロジェクト</span><b>${esc(p?.name || "")}</b><span class="go">切り替え・新しく作る</span></button>`;
+}
+
+const fmtDate = (ms) => new Date(ms).toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" });
+
+function renderProjects(v) {
+  setHeader("プロジェクト", projectsBack || (state.plan ? "plan" : "setup"));
+  const index = loadIndex();
+  v.innerHTML = `
+    <p class="intro">選挙ごとにプロジェクトを分けると、掲示場の一覧・出発地点・ルート・貼った記録・班のURLを、別々に残せます。前の選挙の記録は、写真や「前回までの実績」として次の選挙でも使えます。</p>
+    <ul class="projects">
+      ${index.items.map((p) => {
+        const cur = p.id === index.current;
+        return `<li class="${cur ? "current" : ""}">
+          <button class="pmain" data-act="openProject" data-id="${esc(p.id)}">
+            <b>${esc(p.name)}</b>${cur ? '<span class="mode-tag">開いている</span>' : ""}${p.roomId ? '<span class="mode-tag">共有中</span>' : ""}
+            <small>${p.total ? `${esc(p.listName)} ${p.total}か所${p.teams ? `・${p.teams}班` : "・ルートはまだ"}${p.doneCount ? `・貼った ${p.doneCount}か所` : ""}` : "まだ何も入っていません"}</small>
+            <small>更新 ${fmtDate(p.updatedAt)}・作成 ${fmtDate(p.createdAt)}</small>
+          </button>
+          <div class="pacts">
+            <button class="go" data-act="renameProject" data-id="${esc(p.id)}">名前を変える</button>
+            <button class="go danger" data-act="deleteProject" data-id="${esc(p.id)}">消す</button>
+          </div>
+        </li>`;
+      }).join("")}
+    </ul>
+    <form class="card" data-form="newProject">
+      <h2>新しいプロジェクトを作る</h2>
+      <p class="hint">小諸市の掲示場の一覧が入った状態の、最初の設定から始まります。</p>
+      <input name="name" maxlength="${PROJECT_NAME_MAX}" placeholder="例: 2027年4月 小諸市議会議員選挙" aria-label="プロジェクトの名前" class="pname">
+      <button class="btn wide" type="submit">作って開く</button>
+    </form>
+    <p class="privacy">🔒 プロジェクトは、この端末の中だけに保存します（班のURLを発行したものは、ルートと記録をサーバーにも置きます）。</p>`;
+}
+
+/** プロジェクトを開き直す（画面の状態をまっさらにするため、読み込み直す）。 */
+function reopen() {
+  location.hash = "";
+  location.reload();
+}
+
 function renderSetup(v) {
   setHeader("ポスターナビ 小諸市", state.plan ? "plan" : null);
   const { list, start, settings } = state;
@@ -313,6 +359,7 @@ function renderSetup(v) {
         ${importReport.issues.length ? `<details><summary>取り込めなかった行</summary><ul>${importReport.issues.slice(0, 50).map((i) => `<li>${i.line}行目: ${esc(i.reason)}</li>`).join("")}</ul></details>` : ""}</div>`
     : "";
   v.innerHTML = `
+    ${projectLine()}
     <p class="intro">小諸市の道路データ（OpenStreetMap）を使って、道に沿った距離で、掲示場を回る短い順番を探します。</p>
     <section class="card">
       <h2>${stepBadge(1, list?.boards.length)}掲示場の一覧</h2>
@@ -320,8 +367,7 @@ function renderSetup(v) {
       ${report}
       ${outside ? `<p class="warn">小諸市の外にある掲示場が${outside}か所あります。道路データは市の周り約1kmまでなので、遠い掲示場は直線距離で見積もります。</p>` : ""}
       <div class="row">
-        <button class="btn outline" data-act="komoro">小諸市の掲示場を入れ直す</button>
-        <button class="btn outline" data-act="csv">CSVを読み込む</button>
+        <button class="btn outline" data-act="csv">ほかの一覧をCSVで読み込む</button>
       </div>
       <p class="hint">CSV の列は「番号・掲示場名・緯度・経度」（設置場所はあれば）。見出しの名前が違っても自動で割り当てます。</p>
     </section>
@@ -374,8 +420,9 @@ function renderSetup(v) {
       <summary>データの管理</summary>
       <div class="row">
         <button class="btn outline small" data-act="clearDone" ${dc ? "" : "disabled"}>貼った記録を消す</button>
-        <button class="btn danger small" data-act="clearAll">すべて消す</button>
+        <button class="btn danger small" data-act="clearAll">このプロジェクトを最初からやり直す</button>
       </div>
+      <p class="hint">ほかの選挙のルートや記録は消えません。選挙を分けて残したいときは、上の「プロジェクト」から新しく作ってください。</p>
     </details>
     <p class="privacy">🔒 一覧・出発地点・貼った記録は、この端末の中だけに保存します。サーバーには送りません。</p>`;
 }
@@ -427,7 +474,7 @@ function renderPlan(v) {
     ? `<p class="warn">道から400m以上離れていた掲示場（${plan.unsnapped.slice(0, 10).map(esc).join("、")}${plan.unsnapped.length > 10 ? " ほか" : ""}）は、直線距離×${ROAD_FACTOR}で見積もりました。緯度・経度を確かめてください。</p>`
     : "";
   const farStart = plan.startUnsnapped ? `<p class="warn">出発地点が道から400m以上離れているため、出発地点からの距離は直線で見積もりました。</p>` : "";
-  v.innerHTML = `${noticeBanner()}
+  v.innerHTML = `${projectLine()}${noticeBanner()}
     <section class="card">
       <h2>${k > 1 ? `${total}か所を${k}班に分けました` : `${total}か所を回るルート`}</h2>
       <p>道のり ${formatRoadKm(dist, f)}（${mixedModes(plan) ? "移動手段は班ごと" : MODES[routeMode(plan, plan.routes[0])]?.label}・1か所${plan.workMin}分）${placesVary(plan) ? "・班ごとの出発地点・終点" : plan.returnToStart ? "・出発地点に戻る" : plan.end ? `・${esc(plan.end.label || "終点")}で終わる` : "・最後の掲示場で終わる"}</p>
@@ -453,7 +500,7 @@ function renderPlan(v) {
     <div class="row">
       <button class="btn outline" data-act="print">${k > 1 ? "全班を印刷・PDF" : "印刷・PDF"}</button>
       <button class="btn outline" data-act="shareAll">${k > 1 ? "全班の順番の一覧を送る" : "順番の一覧を送る"}</button>
-      <button class="btn outline" data-act="setup">条件を変える</button>
+      <button class="btn outline" data-act="setup">最初の設定に戻る（条件を変える）</button>
     </div>
     ${shareCard()}`;
 }
@@ -1273,6 +1320,14 @@ async function startShare() {
 async function joinFromHash() {
   const link = parseShareHash(location.hash);
   if (!link) return false;
+  // 別の共有ルートは、別のプロジェクトで開く（今のルートや記録を上書きしない）
+  if (state.room?.id !== link.id && (state.plan || state.room)) {
+    const found = projectOfRoom(link.id);
+    if (found) switchProject(found.id);
+    else createProject("共有のルート");
+    location.reload(); // アドレスの #r=… は残したまま開き直す
+    return true;
+  }
   history.replaceState(null, "", location.pathname); // 鍵をアドレス欄に残さない
   if (state.room?.id === link.id && (!link.adminKey || state.room.adminKey === link.adminKey)) {
     await pollRoom(true);
@@ -1280,7 +1335,7 @@ async function joinFromHash() {
     else if (link.adminKey) go("admin");
     return true;
   }
-  if (state.plan && !state.room && doneCount() && !confirm("この端末のルートと貼った記録を、共有のルートに置き換えます。よろしいですか？")) return true;
+  const fresh = currentProject();
   setBusy("共有のルートを読み込んでいます…");
   try {
     const data = await fetchRoom(link.id, link.adminKey);
@@ -1297,6 +1352,7 @@ async function joinFromHash() {
     state.team = team ?? 0;
     persist();
     view = team != null ? "team" : data.admin ? "admin" : "plan";
+    if (fresh && (fresh.name === "共有のルート" || !fresh.total)) renameProject(fresh.id, data.name);
     toast(`「${data.name}」を開きました。`);
   } catch (err) {
     toast(`共有を開けませんでした（${err.message}）`);
@@ -1831,7 +1887,6 @@ function qrOf(url) {
 
 const actions = {
   csv: () => $("#csvfile").click(),
-  komoro: () => applyKomoroList(),
   startShare,
   issueLinks: async () => { if (await ensureRoom()) go("links"); },
   issueTeam: async () => { if (await ensureRoom()) render(); },
@@ -1915,11 +1970,30 @@ const actions = {
     render();
   },
   clearAll: () => {
-    if (!confirm("一覧・出発地点・ルート・貼った記録をすべて消します。元に戻せません。よろしいですか？")) return;
+    if (!confirm("このプロジェクトの一覧・出発地点・ルート・貼った記録を消して、最初の設定に戻します。元に戻せません。よろしいですか？（ほかのプロジェクトは消えません）")) return;
     clear();
-    Object.assign(state, { list: null, start: null, settings: { ...DEFAULT_SETTINGS }, plan: null, done: {}, marks: {}, team: 0 });
-    importReport = null;
-    go("setup");
+    reopen();
+  },
+  projects: () => { projectsBack = view === "projects" ? projectsBack : view; go("projects"); },
+  openProject: (el) => {
+    if (el.dataset.id === currentProject()?.id) { go(projectsBack || (state.plan ? "plan" : "setup")); return; }
+    switchProject(el.dataset.id);
+    reopen();
+  },
+  renameProject: (el) => {
+    const p = loadIndex().items.find((x) => x.id === el.dataset.id);
+    const name = prompt("プロジェクトの名前", p?.name || "");
+    if (name == null) return;
+    renameProject(el.dataset.id, name);
+    render();
+  },
+  deleteProject: (el) => {
+    const p = loadIndex().items.find((x) => x.id === el.dataset.id);
+    if (!p || !confirm(`「${p.name}」を消します。一覧・ルート・貼った記録が、この端末から消えます。元に戻せません。よろしいですか？${p.roomId ? "\n（班のURLで共有している記録は、サーバーには残ります）" : ""}`)) return;
+    const wasCurrent = p.id === currentProject()?.id;
+    deleteProject(p.id);
+    if (wasCurrent) reopen();
+    else render();
   },
 };
 
@@ -2002,6 +2076,12 @@ $("#view").addEventListener("change", async (e) => {
 
 $("#view").addEventListener("submit", (e) => {
   const { form, target } = e.target.dataset;
+  if (form === "newProject") {
+    e.preventDefault();
+    createProject(e.target.name.value);
+    reopen();
+    return;
+  }
   if (form === "search") {
     e.preventDefault();
     searchAll(target, e.target.q.value);
@@ -2056,6 +2136,8 @@ $("#view").addEventListener("input", (e) => {
   const form = e.target.closest("form[data-form=search]");
   if (form && e.target.name === "q") searchLocal(form.dataset.target, e.target.value);
 });
+
+$("#hproj").addEventListener("click", () => actions.projects());
 
 $("#csvfile").addEventListener("change", (e) => {
   const file = e.target.files?.[0];

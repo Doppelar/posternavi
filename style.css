@@ -366,3 +366,22 @@ textarea[name=noticeText] { width: 100%; box-sizing: border-box; padding: 8px; b
 }
 .focusctl button:last-child { border-right: 0; }
 .focusctl button[aria-pressed="true"] { background: var(--brand); color: #fff; }
+
+/* ---------- プロジェクト（選挙ごと） ---------- */
+button.hhelp { font: inherit; font-size: 14px; font-weight: 700; background: transparent; cursor: pointer; }
+.projline {
+  width: 100%; display: flex; align-items: baseline; gap: 8px; margin: 0 0 10px; padding: 8px 12px;
+  border: 1px solid var(--line); border-radius: 12px; background: #fff; font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.projline b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.projline .go { flex: none; padding: 0; font-size: 13px; }
+.projects { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.projects li { background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.projects li.current { border: 2px solid var(--brand); }
+.pmain { width: 100%; display: block; padding: 12px 14px 6px; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.pmain small { display: block; color: var(--muted); }
+.pacts { display: flex; justify-content: flex-end; gap: 6px; padding: 0 10px 10px; }
+.pacts .go { min-height: 36px; padding: 4px 12px; border: 1.5px solid #B9CDE2; border-radius: 999px; background: #fff; text-decoration: none; font-size: 13px; }
+.pacts .go.danger { color: var(--danger); border-color: #E8B4B0; }
+input.pname { width: 100%; box-sizing: border-box; margin-top: 4px; }
+@media (max-width: 380px) { #header h1 { font-size: 16px; } .hhelp { padding: 2px 6px; font-size: 13px; } }
