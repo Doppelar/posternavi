@@ -7,6 +7,8 @@ import {
   DEFAULT_SNOW, SNOW_LEVELS, snowSpeed, stopCostMeters, teamColor, teamName,
 } from "./plan.js";
 import { clear, load, save } from "./store.js";
+import { createRoom, fetchRoom, replaceSnapshot, saveMembers, sendDone } from "./room.js";
+import { parseShareHash, shareUrl, teamProgress } from "./share.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -29,7 +31,12 @@ const state = {
   plan: saved.plan || null,
   done: saved.done || {}, // 番号 → 貼った時刻
   team: saved.team || 0,
+  // 進捗の共有 { id, adminKey（管理用のリンクで開いたときだけ）, name, updatedAt, members（管理用のみ）, by（番号→班） }
+  room: saved.room || null,
 };
+/** 共有中に、まだサーバーへ届いていない貼った記録（番号 → true/false）。 */
+const pending = {};
+const POLL_MS = 15000;
 let view = state.plan ? "plan" : "setup";
 let importDraft = null; // { name, table, mapping }
 let importReport = null; // { count, issues, outsideJapan }
@@ -118,8 +125,8 @@ const placesVary = (plan) => plan.routes.some((r) => {
 const mixedModes = (plan) => new Set(plan.routes.map((r) => routeMode(plan, r))).size > 1;
 
 function persist() {
-  const { list, start, end, teamPlaces, settings, plan, done, team } = state;
-  if (!save({ list, start, end, teamPlaces, settings, plan, done, team })) toast("この端末に保存できませんでした。容量がいっぱいの可能性があります。");
+  const { list, start, end, teamPlaces, settings, plan, done, team, room } = state;
+  if (!save({ list, start, end, teamPlaces, settings, plan, done, team, room })) toast("この端末に保存できませんでした。容量がいっぱいの可能性があります。");
 }
 
 function toast(text) {
@@ -157,7 +164,7 @@ function setHeader(title, back) {
 function render() {
   document.body.dataset.view = view;
   const v = $("#view");
-  ({ setup: renderSetup, import: renderImport, plan: renderPlan, team: renderTeam, pick: renderPick })[view](v);
+  ({ setup: renderSetup, import: renderImport, plan: renderPlan, team: renderTeam, pick: renderPick, admin: renderAdmin })[view](v);
   updateMap();
 }
 
@@ -403,7 +410,7 @@ function renderPlan(v) {
         const first = boards.get(r.numbers[0]);
         return `<li><button class="team" data-act="team" data-i="${i}" style="--c:${teamColor(i)}">
           <span class="dot"></span>
-          <span class="tmain"><b>${teamName(i, k)}</b>${mixedModes(plan) ? `<span class="mode-tag">${MODES[routeMode(plan, r)]?.label}</span>` : ""}${mixedSnow(plan) ? `<span class="mode-tag">雪道${SNOW_LEVELS[routeSnow(plan, r)]?.label}</span>` : ""}　${r.numbers.length}か所・${r.fromHere ? "残り" : ""}${formatRoadKm(r.distance, f)}・${formatDuration(min)}
+          <span class="tmain"><b>${teamName(i, k)}</b>${state.room?.members?.[i] ? `<span class="mode-tag">${esc(state.room.members[i])}</span>` : ""}${mixedModes(plan) ? `<span class="mode-tag">${MODES[routeMode(plan, r)]?.label}</span>` : ""}${mixedSnow(plan) ? `<span class="mode-tag">雪道${SNOW_LEVELS[routeSnow(plan, r)]?.label}</span>` : ""}　${r.numbers.length}か所・${r.fromHere ? "残り" : ""}${formatRoadKm(r.distance, f)}・${formatDuration(min)}
             <small>${left ? `残り${left}か所` : "すべて貼り終えました"}${first ? `・最初は ${esc(first.number)} ${esc(first.name)}` : ""}</small>
             ${placesVary(plan) && r.start ? `<small>${esc(r.start.label || "出発地点")} → ${r.end ? (samePoint(r.start, r.end) ? "出発地点に戻る" : esc(r.end.label || "終点")) : "どこで終えてもよい"}</small>` : ""}</span>
           <span class="chev" aria-hidden="true">›</span></button></li>`;
@@ -412,7 +419,8 @@ function renderPlan(v) {
     <div class="row">
       <button class="btn outline" data-act="shareAll">${k > 1 ? "全班の順番を送る" : "順番を送る"}</button>
       <button class="btn outline" data-act="setup">条件を変える</button>
-    </div>`;
+    </div>
+    ${shareCard()}`;
 }
 
 function renderTeam(v) {
@@ -605,6 +613,10 @@ async function solveWithFallback(request) {
 }
 
 async function solveAll() {
+  if (state.room && !state.room.adminKey) {
+    if (!confirm("共有中のルートから外れて、この端末だけで計算し直します。よろしいですか？（共有のルートを変えるのは、管理用のリンクで開いた人です）")) return;
+    state.room = null;
+  }
   const { list, start, settings } = state;
   // 終点: 戻るなら出発地点（end を渡さない）、終点を決めたならその地点、どこでもよいなら null
   const endPoint = !settings.returnToStart && settings.endFixed ? state.end : null;
@@ -640,6 +652,7 @@ async function solveAll() {
     state.team = 0;
     persist();
     view = "plan";
+    if (state.room?.adminKey && confirm("共有中のルートも、この計算結果に置き換えますか？（貼った記録はそのまま残ります）")) await pushSnapshot();
   } catch (err) {
     toast(`計算できませんでした: ${err.message}`);
   } finally {
@@ -811,12 +824,250 @@ function setDone(number, on) {
   if (on) state.done[number] = Date.now();
   else delete state.done[number];
   persist();
+  if (state.room) {
+    pending[number] = on;
+    flushPending();
+  }
+}
+
+// ---------- 進捗の共有 ----------
+const sharedTeamOf = (number) => state.plan?.routes.findIndex((r) => r.numbers.includes(number));
+
+/** 届いていない貼った記録を、サーバーへ送る（届かなければ、次の確認のときに送り直す）。 */
+async function flushPending() {
+  const room = state.room;
+  for (const [number, on] of Object.entries(pending)) {
+    try {
+      const res = await sendDone(room.id, number, on, sharedTeamOf(number));
+      if (pending[number] === on) delete pending[number];
+      applyServerDone(res.done, res.by);
+    } catch (err) {
+      if (!flushPending.warned) toast(`貼った記録を送れませんでした。つながったら送り直します（${err.message}）`);
+      flushPending.warned = true;
+      return;
+    }
+  }
+  flushPending.warned = false;
+}
+
+/** サーバーの貼った記録に、まだ届いていない分を重ねて、この端末の記録にする。 */
+function applyServerDone(done, by) {
+  const next = { ...done };
+  for (const [n, on] of Object.entries(pending)) { if (on) next[n] ??= Date.now(); else delete next[n]; }
+  const changed = JSON.stringify(Object.keys(next).sort()) !== JSON.stringify(Object.keys(state.done).sort());
+  state.done = next;
+  if (by) state.room.by = by;
+  persist();
+  return changed;
+}
+
+const snapshotOf = () => ({ list: state.list, plan: state.plan });
+
+async function startShare() {
+  if (!state.plan) return;
+  const today = new Date().toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" });
+  const name = prompt("共有の名前（班員の画面にも出ます）", `小諸市 ポスター貼り（${today}）`);
+  if (name == null) return;
+  setBusy("共有のリンクを作っています…");
+  try {
+    const { id, adminKey } = await createRoom(name, snapshotOf());
+    state.room = { id, adminKey, name: name.trim() || "ポスター貼り", updatedAt: Date.now(), members: {}, by: {} };
+    // この端末でつけていた貼った記録も送る
+    for (const n of Object.keys(state.done)) pending[n] = true;
+    persist();
+    await flushPending();
+    toast("共有のリンクを作りました。班員用のリンクを送ってください。");
+  } catch (err) {
+    toast(`共有のリンクを作れませんでした（${err.message}）`);
+  } finally {
+    setBusy(null);
+    render();
+  }
+}
+
+/** リンク（#r=…）で開いたとき、共有のルートと記録を読み込む。 */
+async function joinFromHash() {
+  const link = parseShareHash(location.hash);
+  if (!link) return false;
+  history.replaceState(null, "", location.pathname); // 鍵をアドレス欄に残さない
+  if (state.room?.id === link.id && (!link.adminKey || state.room.adminKey === link.adminKey)) {
+    await pollRoom(true);
+    if (link.adminKey) go("admin");
+    return true;
+  }
+  if (state.plan && !state.room && doneCount() && !confirm("この端末のルートと貼った記録を、共有のルートに置き換えます。よろしいですか？")) return true;
+  setBusy("共有のルートを読み込んでいます…");
+  try {
+    const data = await fetchRoom(link.id, link.adminKey);
+    if (link.adminKey && !data.admin) toast("管理用の鍵が合わないので、班員として開きました。");
+    state.list = data.snapshot.list;
+    state.plan = data.snapshot.plan;
+    state.room = { id: link.id, adminKey: data.admin ? link.adminKey : null, name: data.name, updatedAt: data.updatedAt, members: data.members || {}, by: data.by || {} };
+    state.done = data.done;
+    state.team = 0;
+    persist();
+    view = data.admin ? "admin" : "plan";
+    toast(`「${data.name}」を開きました。`);
+  } catch (err) {
+    toast(`共有を開けませんでした（${err.message}）`);
+  } finally {
+    setBusy(null);
+    render();
+  }
+  return true;
+}
+
+/** 共有の最新の状態を取り直す（ルートが差し替えられていれば、ルートも）。 */
+async function pollRoom(force = false) {
+  const room = state.room;
+  if (!room || (!force && document.hidden)) return;
+  try {
+    await flushPending();
+    const lite = await fetchRoom(room.id, room.adminKey, true);
+    let changed = false;
+    if (lite.updatedAt > (room.updatedAt || 0)) {
+      const full = await fetchRoom(room.id, room.adminKey);
+      state.list = full.snapshot.list;
+      state.plan = full.snapshot.plan;
+      room.updatedAt = full.updatedAt;
+      if (state.team >= state.plan.routes.length) state.team = 0;
+      changed = true;
+      toast("共有のルートが新しくなりました。");
+    }
+    room.name = lite.name;
+    if (lite.members && JSON.stringify(lite.members) !== JSON.stringify(room.members)) { room.members = lite.members; changed = true; }
+    if (applyServerDone(lite.done, lite.by)) changed = true;
+    room.checkedAt = Date.now();
+    persist();
+    // 入力中（担当者名など）は描き直さない
+    const typing = document.activeElement?.matches?.("input[type=text], input:not([type])");
+    if ((changed || view === "admin") && !typing) render();
+  } catch {
+    /* 圏外などは、次の確認で取り直す */
+  }
+}
+setInterval(() => pollRoom(), POLL_MS);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) pollRoom(); });
+
+function leaveShare() {
+  if (!confirm("この端末で共有をやめます（ルートと貼った記録は、この端末に残ります。ほかの人の共有はそのままです）。よろしいですか？")) return;
+  state.room = null;
+  persist();
+  render();
+}
+
+async function shareLink(admin) {
+  const room = state.room;
+  const url = shareUrl(location.href, room.id, admin ? room.adminKey : null);
+  const text = admin
+    ? `【管理用】${room.name}\n全班の進捗と担当者名を管理できます。班員には送らないでください。\n${url}`
+    : `${room.name}\n自分の班を選んで、貼ったら「貼った」を押してください。進捗はみんなで共有されます。\n${url}`;
+  await shareText(text);
+}
+
+async function pushSnapshot() {
+  const room = state.room;
+  try {
+    await replaceSnapshot(room.id, room.adminKey, snapshotOf());
+    const data = await fetchRoom(room.id, room.adminKey, true);
+    room.updatedAt = data.updatedAt;
+    persist();
+    toast("共有のルートを新しくしました。班員の画面も15秒ほどで切り替わります。");
+  } catch (err) {
+    toast(`共有のルートを新しくできませんでした（${err.message}）`);
+  }
+}
+
+async function saveMemberNames() {
+  const room = state.room;
+  const members = {};
+  document.querySelectorAll("input[name=member]").forEach((el) => { members[el.dataset.i] = el.value; });
+  try {
+    const res = await saveMembers(room.id, room.adminKey, members);
+    room.members = res.members;
+    persist();
+    toast("担当者名を保存しました。");
+  } catch (err) {
+    toast(`保存できませんでした（${err.message}）`);
+  }
+  render();
+}
+
+const fmtTime = (ms) => new Date(ms).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+
+/** ルート画面の下の、共有の案内。 */
+function shareCard() {
+  const room = state.room;
+  if (!room) {
+    return `<section class="card share">
+      <h2>みんなで進捗を共有</h2>
+      <p class="hint">リンクを作ると、班員はそれぞれのスマホで自分の班のルートを開き、貼った記録をつけられます。全班の進み具合と担当者は、管理画面で見られます。</p>
+      <button class="btn wide" data-act="startShare">共有のリンクを作る</button>
+    </section>`;
+  }
+  return `<section class="card share">
+    <h2>共有中: ${esc(room.name)}</h2>
+    <p class="hint">貼った記録は、みんなの画面に15秒ほどで反映されます。${room.checkedAt ? `最終確認 ${fmtTime(room.checkedAt)}` : ""}</p>
+    <div class="row">
+      <button class="btn" data-act="shareLink">班員用のリンクを送る</button>
+      ${room.adminKey ? `<button class="btn outline" data-act="admin">管理画面</button>` : ""}
+    </div>
+    ${room.adminKey ? `<div class="row">
+      <button class="btn outline small" data-act="shareAdminLink">管理用のリンクを送る</button>
+      <button class="btn outline small" data-act="pushSnapshot">このルートで共有を更新</button>
+    </div>` : ""}
+    <button class="btn outline small wide" data-act="leaveShare">この端末で共有をやめる</button>
+  </section>`;
+}
+
+function renderAdmin(v) {
+  setHeader("管理画面", "plan");
+  const room = state.room, plan = state.plan;
+  if (!room?.adminKey || !plan) { v.innerHTML = `<p class="card">管理用のリンクで開いてください。</p>`; return; }
+  const prog = teamProgress(plan, state.done);
+  const total = prog.reduce((s, p) => s + p.total, 0), done = prog.reduce((s, p) => s + p.done, 0);
+  const boards = byNumber();
+  const k = plan.routes.length;
+  const pct = (d, t) => (t ? Math.round((d / t) * 100) : 0);
+  v.innerHTML = `
+    <section class="card">
+      <h2>${esc(room.name)}</h2>
+      <p class="big-progress"><b>${done}</b> / ${total}か所 貼りました（${pct(done, total)}%）</p>
+      <div class="bar"><span style="width:${pct(done, total)}%"></span></div>
+      <p class="hint">15秒ごとに自動で新しくなります。${room.checkedAt ? `最終確認 ${fmtTime(room.checkedAt)}` : ""}</p>
+    </section>
+    <section class="card">
+      <h2>班ごとの進み具合と担当者</h2>
+      <ul class="admin-teams">
+        ${plan.routes.map((r, i) => {
+          const p = prog[i];
+          const rest = r.numbers.filter((n) => !state.done[n]);
+          return `<li style="--c:${teamColor(i)}">
+            <div class="at-head"><span class="dot"></span><b>${teamName(i, k)}</b>
+              <input name="member" data-i="${i}" maxlength="40" placeholder="担当者の名前" value="${esc(room.members?.[i] || "")}" aria-label="${teamName(i, k)}の担当者"></div>
+            <div class="bar"><span style="width:${pct(p.done, p.total)}%"></span></div>
+            <p class="small">${p.done} / ${p.total}か所（${pct(p.done, p.total)}%）${p.last ? `・最後に貼ったのは ${fmtTime(p.last)}` : "・まだ貼っていません"}</p>
+            ${rest.length ? `<details><summary>残り${rest.length}か所</summary><ul class="rest">${rest.map((n) => `<li>${esc(n)} ${esc(boards.get(n)?.name || "")}</li>`).join("")}</ul></details>` : `<p class="small good">すべて貼り終えました</p>`}
+          </li>`;
+        }).join("")}
+      </ul>
+      <button class="btn wide" data-act="saveMembers">担当者名を保存</button>
+      <p class="hint">担当者名は、管理用のリンクを持っている人だけが見られます。</p>
+    </section>
+    <div class="row"><button class="btn outline" data-act="shareLink">班員用のリンクを送る</button></div>`;
 }
 
 const actions = {
   csv: () => $("#csvfile").click(),
   sample: applySample,
   komoro: () => applyKomoroList(),
+  startShare,
+  shareLink: () => shareLink(false),
+  shareAdminLink: () => shareLink(true),
+  pushSnapshot,
+  leaveShare,
+  saveMembers: saveMemberNames,
+  admin: () => go("admin"),
   pick: (el) => {
     pickTarget = el.dataset.target;
     const p = getPlace(pickTarget);
@@ -948,6 +1199,8 @@ fetch("data/komoro-boundary.json")
   .catch(() => { /* 境界がなくても動く（市の外の警告と境界線が出ないだけ） */ });
 
 // 一覧がまだなければ、小諸市の掲示場を入れておく（スマホを変えても、ほかの人が開いても同じ一覧から始められる）
-if (!state.list) applyKomoroList({ ask: false });
+if (!state.list && !parseShareHash(location.hash)) applyKomoroList({ ask: false });
 
 render();
+joinFromHash().then((joined) => { if (!joined) pollRoom(); });
+window.addEventListener("hashchange", () => joinFromHash());

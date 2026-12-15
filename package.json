@@ -5,5 +5,8 @@
   "scripts": {
     "test": "node --test",
     "start": "npx --yes http-server@14 -p 8782 -a 127.0.0.1 -c-1 ."
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.0.0"
   }
 }

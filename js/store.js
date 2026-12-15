@@ -1,4 +1,4 @@
-// 端末内の保存（localStorage）。サーバーには何も送らない。
+// 端末内の保存（localStorage）。共有していないときは、サーバーには何も送らない（共有は js/room.js）。
 const KEY = "posternavi:v1";
 
 export function load() {

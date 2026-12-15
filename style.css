@@ -166,3 +166,14 @@ input[type="search"] {
 .snow { border: 0; padding: 0; margin: 12px 0 0; }
 .snow legend { font-weight: 700; padding: 0; }
 .snow .hint { margin-top: 4px; }
+.bar { height: 10px; border-radius: 6px; background: #E3EAF2; overflow: hidden; margin: 6px 0; }
+.bar span { display: block; height: 100%; background: var(--c, var(--brand)); }
+.big-progress { font-size: 1.1rem; margin: 4px 0; }
+.big-progress b { font-size: 1.6rem; }
+.admin-teams { list-style: none; padding: 0; margin: 0; }
+.admin-teams > li { border-left: 4px solid var(--c); padding: 8px 0 8px 10px; margin-bottom: 10px; }
+.at-head { display: flex; align-items: center; gap: 8px; }
+.at-head .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--c); flex: none; }
+.at-head input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid #C5D0DC; border-radius: 8px; font-size: 1rem; }
+.admin-teams .rest { margin: 4px 0 0; padding-left: 1.2em; font-size: .9rem; }
+.card.share h2 { margin-top: 0; }
