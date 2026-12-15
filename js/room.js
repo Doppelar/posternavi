@@ -20,3 +20,7 @@ export const sendDone = (id, number, on, team) => call("POST", { action: "done",
 export const sendMark = (id, number, status, note, team) => call("POST", { action: "mark", id, number, status, note, team });
 export const saveMembers = (id, adminKey, members) => call("POST", { action: "members", id, adminKey, members });
 export const replaceSnapshot = (id, adminKey, snapshot) => call("POST", { action: "snapshot", id, adminKey, snapshot });
+export const sendStart = (id, team) => call("POST", { action: "start", id, team });
+export const sendNote = (id, number, team, input, photos) => call("POST", { action: "note", id, number, team, ...input, photos });
+export const deleteNote = (id, noteId) => call("POST", { action: "deleteNote", id, noteId });
+export const fetchHistory = (places, room) => call("POST", { action: "history", places, room });

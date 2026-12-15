@@ -8,8 +8,10 @@ export function neon(url) {
       (q, s, i) => q + s + (i < values.length ? `$${i + 1}` : ""),
       "",
     );
+    // 配列は Postgres の配列の文字（{"a","b"}）に、ほかのオブジェクトは JSON にする
+    const pgArray = (a) => `{${a.map((x) => (x == null ? "NULL" : `"${String(x).replace(/["\\]/g, "\\$&")}"`)).join(",")}}`;
     const params = values.map((v) =>
-      v == null ? null : typeof v === "object" ? JSON.stringify(v) : v,
+      v == null ? null : Array.isArray(v) ? pgArray(v) : typeof v === "object" ? JSON.stringify(v) : v,
     );
     const res = await fetch(endpoint, {
       method: "POST",

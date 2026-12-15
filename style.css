@@ -202,3 +202,21 @@ input.url { width: 100%; box-sizing: border-box; margin: 8px 0 0; padding: 6px 8
 .member { display: flex; align-items: center; gap: 8px; }
 .member span { flex: none; width: 5.5em; font-size: 13px; font-weight: 700; color: var(--muted); }
 .member input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid #C5D0DC; border-radius: 8px; font-size: 1rem; }
+.card.start { text-align: center; }
+.past { margin: 0 0 8px; font-size: 13px; color: #8A5300; }
+.noteform .label { margin: 12px 0 4px; display: block; }
+.noteform input[type="number"] { width: 8em; font: inherit; font-size: 16px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; }
+.noteform textarea { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; font-size: 16px; border: 1px solid var(--line); border-radius: 8px; }
+.filebtn { display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip input { position: absolute; opacity: 0; pointer-events: none; }
+.chip span { display: inline-block; padding: 6px 10px; border: 1px solid var(--line); border-radius: 16px; font-size: 14px; cursor: pointer; background: #fff; }
+.chip input:checked + span { background: var(--brand); border-color: var(--brand); color: #fff; }
+.chip input:focus-visible + span { outline: 3px solid #F9A825; }
+.thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
+.thumbs img { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; }
+.thumb { display: inline-flex; flex-direction: column; align-items: center; }
+.notes { list-style: none; margin: 0; padding: 0; }
+.notes > li { border-top: 1px solid var(--line); padding: 8px 0; }
+.notes > li:first-child { border-top: 0; }
+.notes p { margin: 2px 0; }

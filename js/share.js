@@ -146,3 +146,47 @@ export function teamUrl(base, id, team) {
 
 /** LINE で送る画面を開くリンク。 */
 export const lineShareUrl = (text) => `https://line.me/R/share?text=${encodeURIComponent(text)}`;
+
+// ---------- あとから入れる記録（写真・周りの状況・かかった時間） ----------
+
+/** 掲示場の場所の鍵（緯度・経度を小数4桁＝約10m）。番号が変わっても、次の選挙で同じ場所の記録を探せる。 */
+export const placeKey = (b) => `${(+b.lat).toFixed(4)},${(+b.lon).toFixed(4)}`;
+
+/** 周りの状況の選択肢。 */
+export const CONDITIONS = ["積雪あり", "凍結", "除雪されていない", "駐車できる場所がない", "道が狭い", "急な坂", "足元が悪い", "見つけにくい", "掲示板が傷んでいる"];
+export const PHOTO_LIMITS = { perNote: 3, bytes: 900_000, mimes: ["image/jpeg", "image/webp", "image/png"] };
+
+/** 記録の入力を、保存する形にそろえる（なければ null）。 */
+export function cleanNoteInput(input) {
+  const conditions = [...new Set((Array.isArray(input?.conditions) ? input.conditions : []).filter((c) => CONDITIONS.includes(c)))];
+  const m = Math.round(Number(input?.workMin));
+  const workMin = input?.workMin !== "" && input?.workMin != null && Number.isFinite(m) && m >= 0 && m <= 600 ? m : null;
+  const note = cleanNote(input?.note);
+  return { conditions, workMin, note };
+}
+
+/** 前の記録（または出発）からの時間（秒）。6時間より長い・わからないときは null（休憩や翌日をまたいだもの）。 */
+export function intervalSec(prevMs, nowMs) {
+  if (!prevMs || !(nowMs >= prevMs)) return null;
+  const s = Math.round((nowMs - prevMs) / 1000);
+  return s <= 6 * 3600 ? s : null;
+}
+
+/** 「8分」「1時間5分」の形。 */
+export function fmtMinutes(sec) {
+  const min = Math.max(0, Math.round(sec / 60));
+  return min >= 60 ? `${Math.floor(min / 60)}時間${min % 60 ? `${min % 60}分` : ""}` : `${min}分`;
+}
+
+/**
+ * 前回までの実績から、班のルートにかかる時間を見積もる。
+ * history: place → { avgSec, n }（前の記録からの時間＝移動と作業）。記録のない掲示場は数えない。
+ */
+export function historyEstimate(boards, history) {
+  let sec = 0, known = 0;
+  for (const b of boards) {
+    const h = history?.[placeKey(b)];
+    if (h?.avgSec) { sec += h.avgSec; known++; }
+  }
+  return { sec, known, total: boards.length, perBoard: known ? sec / known : 0 };
+}
