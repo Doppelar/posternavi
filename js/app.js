@@ -42,7 +42,10 @@ const state = {
 const pending = {};
 const POLL_MS = 15000;
 const MEMBERS_MAX = 6; // share.js の LIMITS.membersPerTeam と同じ
-let view = state.plan ? "plan" : "setup";
+/** 班のURLで開いた班員（管理用の鍵を持たない人）。画面をいちばん少なくする。 */
+const isMember = () => !!state.room && !state.room.adminKey;
+// 班のURLで開いた班員は、開き直しても自分の班の画面から始める
+let view = state.plan ? (isMember() && state.room.team != null ? "team" : "plan") : "setup";
 let importDraft = null; // { name, table, mapping }
 let importReport = null; // { count, issues, outsideJapan }
 let pickPoint = null;
@@ -178,7 +181,7 @@ const fmtLatLon = (p) => `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`;
 // ---------- 画面 ----------
 function setHeader(title, back) {
   $("#htitle").textContent = title;
-  $("#hproj").hidden = view === "projects";
+  $("#hproj").hidden = view === "projects" || isMember();
   const b = $("#hback");
   b.hidden = !back;
   b.onclick = back ? () => go(back) : null;
@@ -304,6 +307,7 @@ const stepBadge = (n, ok) => `<span class="step${ok ? " ok" : ""}" aria-label="$
 
 /** いま開いているプロジェクトの名前（押すとプロジェクトの画面へ）。 */
 function projectLine() {
+  if (isMember()) return "";
   const p = currentProject();
   return `<button class="projline" data-act="projects"><span class="muted small">プロジェクト</span><b>${esc(p?.name || "")}</b><span class="go">切り替え・新しく作る</span></button>`;
 }
@@ -510,7 +514,8 @@ function renderTeam(v) {
   const i = Math.min(state.team, plan.routes.length - 1);
   const r = plan.routes[i];
   const k = plan.routes.length;
-  setHeader(teamTitle(i, k), "plan");
+  const simple = isMember();
+  setHeader(teamTitle(i, k), simple ? null : "plan");
   const boards = byNumber();
   const numbers = r.numbers.filter((n) => boards.has(n));
   const list = numbers.map((n) => boards.get(n));
@@ -559,7 +564,7 @@ function renderTeam(v) {
     ${noticeBanner()}
     ${room && !started && rest.length && list.length === rest.length ? `<section class="card start">
       <button class="btn big ok" data-act="startTeam" data-i="${i}">出発する</button>
-      <p class="hint">押すと、かかった時間の記録を始めます（押し忘れても、最初に「貼った」を押したときから数えます）。</p>
+      ${simple ? "" : `<p class="hint">押すと、かかった時間の記録を始めます（押し忘れても、最初に「貼った」を押したときから数えます）。</p>`}
     </section>` : ""}
     <section class="card next" style="--c:${teamColor(i)}">
       ${next ? `
@@ -567,7 +572,7 @@ function renderTeam(v) {
         <h2>${esc(next.number)}　${esc(next.name)}</h2>
         ${next.address ? `<p class="muted">${esc(next.address)}</p>` : ""}
         ${markTag(next.number)}
-        ${pastLine(next.number)}
+        ${simple ? "" : pastLine(next.number)}
         <a class="btn big" data-start="${i}" href="${esc(navUrl(batch, mode))}" target="_blank" rel="noopener">${batch.length > 1 ? `まとめて案内（ここから${batch.length}か所）` : "Google マップで案内"}</a>
         <div class="row">
           <button class="btn ok" data-act="done" data-n="${esc(next.number)}">貼った</button>
@@ -575,16 +580,16 @@ function renderTeam(v) {
         </div>
         <div class="row">
           <button class="btn outline small" data-act="report" data-n="${esc(next.number)}">見つからない</button>
-          ${batch.length > 1 ? `<a class="btn outline small" href="${esc(navUrl([next], mode))}" target="_blank" rel="noopener">この1か所だけ案内</a>` : ""}
+          ${batch.length > 1 && !simple ? `<a class="btn outline small" href="${esc(navUrl([next], mode))}" target="_blank" rel="noopener">この1か所だけ案内</a>` : ""}
         </div>
         ${report}`
       : `<h2>${q.missing.length ? `回り終えました（見つからない ${q.missing.length}か所）` : "この班はすべて貼り終えました"}</h2>
         ${end ? `<a class="btn wide" href="${esc(navUrl([end], mode))}" target="_blank" rel="noopener">${samePoint(end, routeStart(plan, r)) ? "出発地点へ戻る" : "終点へ向かう"}案内</a>` : ""}
         <p class="hint">お疲れさまでした。落ち着いたら、下の一覧の「記録」から、掲示板の写真や雪などの周りの状況を残してください。次の選挙の参考になります。</p>`}
     </section>
-    <p class="muted small">${list.length}か所・${r.fromHere ? "現在地から残り" : ""}${formatRoadKm(r.distance, f)}・${formatDuration(min)}・貼った ${list.length - rest.length}か所${q.held.length ? `・保留 ${q.held.length}` : ""}${q.missing.length ? `・見つからない ${q.missing.length}` : ""}</p>
+    ${simple ? "" : `<p class="muted small">${list.length}か所・${r.fromHere ? "現在地から残り" : ""}${formatRoadKm(r.distance, f)}・${formatDuration(min)}・貼った ${list.length - rest.length}か所${q.held.length ? `・保留 ${q.held.length}` : ""}${q.missing.length ? `・見つからない ${q.missing.length}` : ""}</p>
     ${started ? `<p class="muted small">出発 ${fmtTime(started)}・${rest.length ? `経過 ${fmtMinutes((Date.now() - started) / 1000)}` : `かかった時間 ${fmtMinutes((Math.max(...numbers.map((n) => state.done[n] || 0)) - started) / 1000)}`}</p>` : ""}
-    ${est.known ? `<p class="muted small">前回までの実績から: 記録のある${est.known}か所で約${fmtMinutes(est.sec)}（1か所あたり約${fmtMinutes(est.perBoard)}・移動を含む）</p>` : ""}
+    ${est.known ? `<p class="muted small">前回までの実績から: 記録のある${est.known}か所で約${fmtMinutes(est.sec)}（1か所あたり約${fmtMinutes(est.perBoard)}・移動を含む）</p>` : ""}`}
     <div class="listbar">
       <h2 class="listhead">順番の一覧</h2>
       <div class="seg mini" role="radiogroup" aria-label="一覧に出す掲示場">
@@ -592,7 +597,7 @@ function renderTeam(v) {
         <label><input type="radio" name="hideDone" value="1" ${hideDone ? "checked" : ""}><span>残り ${rest.length}</span></label>
       </div>
     </div>
-    <p class="hint">ふだんは上の「まとめて案内」を使います。途中から案内したいときは各行の「ここから」、1か所だけなら「案内」を押してください。</p>
+    ${simple ? "" : `<p class="hint">ふだんは上の「まとめて案内」を使います。途中から案内したいときは各行の「ここから」、1か所だけなら「案内」を押してください。</p>`}
     ${hideDone && !shown.length ? `<p class="center muted">残りはありません。</p>` : ""}
     <ol class="stops">
       ${shown.map((b) => {
@@ -608,13 +613,13 @@ function renderTeam(v) {
           <span class="golinks">
             ${m ? `<button class="go" data-act="unmark" data-n="${esc(n)}">戻す</button>` : ""}
             <button class="go" data-act="note" data-n="${esc(n)}">記録</button>
-            ${done ? "" : `<a class="go" href="${esc(navUrl(batchFrom(numbers, idx, state.done, state.marks, C.MAX_WAYPOINTS + 1).map((x) => boards.get(x)), mode))}" target="_blank" rel="noopener" aria-label="${esc(b.name)} から先をまとめて案内">ここから</a>`}
+            ${done || simple ? "" : `<a class="go" href="${esc(navUrl(batchFrom(numbers, idx, state.done, state.marks, C.MAX_WAYPOINTS + 1).map((x) => boards.get(x)), mode))}" target="_blank" rel="noopener" aria-label="${esc(b.name)} から先をまとめて案内">ここから</a>`}
             <a class="go" href="${esc(navUrl([b], mode))}" target="_blank" rel="noopener" aria-label="${esc(b.name)} だけ案内">案内</a>
           </span>
         </li>`;
       }).join("")}
     </ol>
-    <div class="row">
+    ${simple ? `<p class="hint center">運転中は操作しないでください。停車してから、または同乗者が操作してください。</p>` : `<div class="row">
       ${room ? sendButtons("team", i, "この班のURLをLINEで送る") : `<button class="btn" data-act="issueTeam">この班のURLを発行して送る</button>`}
     </div>
     <div class="row">
@@ -624,7 +629,7 @@ function renderTeam(v) {
     <div class="row">
       <button class="btn outline small" data-act="replan" ${rest.length > 1 ? "" : "disabled"}>残りを現在地から引き直す</button>
     </div>
-    <p class="hint">運転中は操作しないでください。停車してから、または同乗者が操作してください。写真や周りの状況は、落ち着いてから各行の「記録」で入れられます。</p>`;
+    <p class="hint">運転中は操作しないでください。停車してから、または同乗者が操作してください。写真や周りの状況は、落ち着いてから各行の「記録」で入れられます。</p>`}`;
 }
 
 function renderPick(v) {
@@ -1331,7 +1336,7 @@ async function joinFromHash() {
   history.replaceState(null, "", location.pathname); // 鍵をアドレス欄に残さない
   if (state.room?.id === link.id && (!link.adminKey || state.room.adminKey === link.adminKey)) {
     await pollRoom(true);
-    if (link.team != null && link.team < state.plan.routes.length) { state.team = link.team; persist(); go("team"); }
+    if (link.team != null && link.team < state.plan.routes.length) { state.team = link.team; if (!link.adminKey) state.room.team = link.team; persist(); go("team"); }
     else if (link.adminKey) go("admin");
     return true;
   }
@@ -1350,6 +1355,7 @@ async function joinFromHash() {
     state.room.notice = data.notice || null;
     const team = link.team != null && link.team < state.plan.routes.length ? link.team : null;
     state.team = team ?? 0;
+    state.room.team = team; // 班員として開いた班（開き直したときに、この班の画面から始める）
     persist();
     view = team != null ? "team" : data.admin ? "admin" : "plan";
     if (fresh && (fresh.name === "共有のルート" || !fresh.total)) renameProject(fresh.id, data.name);
@@ -2166,6 +2172,10 @@ if ((!state.list || state.list.name?.startsWith("見本")) && !state.room && !pa
   applyKomoroList({ ask: false });
 }
 
+if (location.hash === "#projects") { history.replaceState(null, "", location.pathname); view = "projects"; }
 render();
 joinFromHash().then((joined) => { if (!joined) pollRoom(); });
-window.addEventListener("hashchange", () => joinFromHash());
+window.addEventListener("hashchange", () => {
+  if (location.hash === "#projects") { history.replaceState(null, "", location.pathname); go("projects"); return; }
+  joinFromHash();
+});
