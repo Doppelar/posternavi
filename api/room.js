@@ -7,7 +7,7 @@
 //   POST /api/room { action: "members", id, adminKey, members }    担当者名（管理用。班 → [リーダー, メンバー, ...]）
 //   POST /api/room { action: "snapshot", id, adminKey, snapshot }  ルートを差し替える（管理用。貼った記録は残す）
 //   POST /api/room { action: "start", id, team }                     班が出発した（かかった時間の記録の始まり）
-//   POST /api/room { action: "note", id, number, team, conditions, workMin, note, photos: [{ mime, data(base64) }] }
+//   POST /api/room { action: "note", id, number, team, conditions, difficulty(1〜5), note, photos: [{ mime, data(base64) }] }
 //                                                                    あとから入れる記録（写真・周りの状況・かかった時間）
 //   POST /api/room { action: "deleteNote", id, noteId }              この共有で入れた記録を消す
 //   POST /api/room { action: "history", places, room }               場所ごとの記録と、前回までのかかった時間（共有の ID なしで読める）
@@ -81,13 +81,13 @@ async function historyOf(places, roomId) {
   const times = await sql`SELECT place, avg(interval_sec)::int AS avg, count(*)::int AS n FROM progress
     WHERE place = ANY(${places}::text[]) AND interval_sec IS NOT NULL AND status = 'done' AND room_id <> ${roomId || ""} GROUP BY place`;
   for (const t of times) out[t.place] = { avgSec: t.avg, n: t.n, notes: [] };
-  const notes = await sql`SELECT n.id, n.place, n.number, n.team, n.conditions, n.work_min, n.note, n.created_at, n.room_id,
+  const notes = await sql`SELECT n.id, n.place, n.number, n.team, n.conditions, n.difficulty, n.note, n.created_at, n.room_id,
       coalesce((SELECT json_agg(p.id ORDER BY p.created_at) FROM board_photos p WHERE p.note_id = n.id), '[]') AS photos
     FROM (SELECT *, row_number() OVER (PARTITION BY place ORDER BY created_at DESC) AS k FROM board_notes WHERE place = ANY(${places}::text[])) n
     WHERE n.k <= 5 ORDER BY n.created_at DESC`;
   for (const n of notes) {
     (out[n.place] ??= { avgSec: null, n: 0, notes: [] }).notes.push({
-      id: Number(n.id), number: n.number, team: n.team, conditions: n.conditions, workMin: n.work_min, note: n.note || "",
+      id: Number(n.id), number: n.number, team: n.team, conditions: n.conditions, difficulty: n.difficulty, note: n.note || "",
       at: new Date(n.created_at).getTime(), photos: n.photos, here: !!roomId && n.room_id === roomId,
     });
   }
@@ -149,9 +149,9 @@ async function postRoom(req, res) {
       if (!PHOTO_LIMITS.mimes.includes(ph?.mime) || typeof ph.data !== "string" || !/^[A-Za-z0-9+/=]+$/.test(ph.data)) return send(res, 400, { error: "写真が読めません" });
       if (ph.data.length * 0.75 > PHOTO_LIMITS.bytes) return send(res, 413, { error: "写真が大きすぎます" });
     }
-    if (!input.conditions.length && input.workMin == null && !input.note && !photos.length) return send(res, 400, { error: "記録する内容がありません" });
-    const [n] = await sql`INSERT INTO board_notes (room_id, place, number, team, conditions, work_min, note)
-      VALUES (${id}, ${placeKey(board)}, ${board.number}, ${team}, ${JSON.stringify(input.conditions)}::jsonb, ${input.workMin}, ${input.note || null}) RETURNING id`;
+    if (!input.conditions.length && input.difficulty == null && !input.note && !photos.length) return send(res, 400, { error: "記録する内容がありません" });
+    const [n] = await sql`INSERT INTO board_notes (room_id, place, number, team, conditions, difficulty, note)
+      VALUES (${id}, ${placeKey(board)}, ${board.number}, ${team}, ${JSON.stringify(input.conditions)}::jsonb, ${input.difficulty}, ${input.note || null}) RETURNING id`;
     for (const ph of photos) {
       await sql`INSERT INTO board_photos (id, note_id, place, mime, data) VALUES (${token(12)}, ${n.id}, ${placeKey(board)}, ${ph.mime}, decode(${ph.data}, 'base64'))`;
     }

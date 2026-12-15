@@ -96,9 +96,13 @@ test("班ごとの進み具合に、見つからない・保留の数も出す�
 test("記録: 場所の鍵・入力のそろえ方・かかった時間・前回からの見積もり", async () => {
   const { placeKey, cleanNoteInput, intervalSec, fmtMinutes, historyEstimate } = await import("../js/share.js");
   assert.equal(placeKey({ lat: 36.326549, lon: 138.42554 }), "36.3265,138.4255");
-  assert.deepEqual(cleanNoteInput({ conditions: ["凍結", "凍結", "嘘"], workMin: "4.4", note: " 裏 " }), { conditions: ["凍結"], workMin: 4, note: "裏" });
-  assert.equal(cleanNoteInput({ workMin: "" }).workMin, null);
-  assert.equal(cleanNoteInput({ workMin: -1 }).workMin, null);
+  assert.deepEqual(cleanNoteInput({ conditions: ["凍結", "凍結", "嘘"], difficulty: "4", note: " 裏 " }), { conditions: ["凍結"], difficulty: 4, note: "裏" });
+  assert.equal(cleanNoteInput({ difficulty: "" }).difficulty, null);
+  assert.equal(cleanNoteInput({ difficulty: 6 }).difficulty, null, "5段階の外");
+  assert.equal(cleanNoteInput({ difficulty: 2.5 }).difficulty, null);
+  const { fmtDifficulty } = await import("../js/share.js");
+  assert.equal(fmtDifficulty(4), "難しい（4/5）");
+  assert.equal(fmtDifficulty(null), "");
   assert.equal(intervalSec(1000, 61000), 60);
   assert.equal(intervalSec(null, 5000), null);
   assert.equal(intervalSec(0, 7 * 3600 * 1000), null, "出発がわからない");

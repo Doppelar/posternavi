@@ -154,15 +154,17 @@ export const placeKey = (b) => `${(+b.lat).toFixed(4)},${(+b.lon).toFixed(4)}`;
 
 /** 周りの状況の選択肢。 */
 export const CONDITIONS = ["積雪あり", "凍結", "除雪されていない", "駐車できる場所がない", "道が狭い", "急な坂", "足元が悪い", "見つけにくい", "掲示板が傷んでいる"];
+/** 貼る難しさ（5段階。1 がいちばん簡単）。 */
+export const DIFFICULTY = ["とても簡単", "簡単", "普通", "難しい", "とても難しい"];
 export const PHOTO_LIMITS = { perNote: 3, bytes: 900_000, mimes: ["image/jpeg", "image/webp", "image/png"] };
 
 /** 記録の入力を、保存する形にそろえる（なければ null）。 */
 export function cleanNoteInput(input) {
   const conditions = [...new Set((Array.isArray(input?.conditions) ? input.conditions : []).filter((c) => CONDITIONS.includes(c)))];
-  const m = Math.round(Number(input?.workMin));
-  const workMin = input?.workMin !== "" && input?.workMin != null && Number.isFinite(m) && m >= 0 && m <= 600 ? m : null;
+  const d = Number(input?.difficulty);
+  const difficulty = Number.isInteger(d) && d >= 1 && d <= DIFFICULTY.length ? d : null;
   const note = cleanNote(input?.note);
-  return { conditions, workMin, note };
+  return { conditions, difficulty, note };
 }
 
 /** 前の記録（または出発）からの時間（秒）。6時間より長い・わからないときは null（休憩や翌日をまたいだもの）。 */
@@ -173,6 +175,9 @@ export function intervalSec(prevMs, nowMs) {
 }
 
 /** 「8分」「1時間5分」の形。 */
+/** 「難しい（4/5）」の形。 */
+export const fmtDifficulty = (d) => (d >= 1 && d <= DIFFICULTY.length ? `${DIFFICULTY[Math.round(d) - 1]}（${Math.round(d)}/5）` : "");
+
 export function fmtMinutes(sec) {
   if (sec < 30) return "1分未満";
   const min = Math.round(sec / 60);

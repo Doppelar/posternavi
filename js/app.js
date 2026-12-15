@@ -8,7 +8,7 @@ import {
 } from "./plan.js";
 import { clear, load, save } from "./store.js";
 import { createRoom, deleteNote, fetchHistory, fetchRoom, replaceSnapshot, saveMembers, sendDone, sendMark, sendNote, sendStart } from "./room.js";
-import { CONDITIONS, PHOTO_LIMITS, fmtMinutes, historyEstimate, placeKey } from "./share.js";
+import { CONDITIONS, DIFFICULTY, PHOTO_LIMITS, fmtDifficulty, fmtMinutes, historyEstimate, placeKey } from "./share.js";
 import { MARKS, MISSING_REASONS, batchFrom, cleanNote, leadersOf, lineShareUrl, memberList, parseShareHash, routeQueue, shareUrl, teamLabel, teamProgress, teamUrl } from "./share.js";
 
 const $ = (s) => document.querySelector(s);
@@ -462,7 +462,7 @@ function renderTeam(v) {
     const h = lastHere(n);
     if (!h) return "";
     const last = h.notes.find((x) => !x.here);
-    const bits = [h.avgSec ? `前回まで 約${fmtMinutes(h.avgSec)}` : "", ...(last?.conditions || []), last?.photos.length ? "写真あり" : ""].filter(Boolean);
+    const bits = [h.avgSec ? `前回まで 約${fmtMinutes(h.avgSec)}` : "", last?.difficulty ? `難しさ${last.difficulty}/5` : "", ...(last?.conditions || []), last?.photos.length ? "写真あり" : ""].filter(Boolean);
     return bits.length ? `<p class="past">参考: ${bits.map(esc).join("・")}</p>` : "";
   };
   const markTag = (n) => {
@@ -1033,8 +1033,9 @@ function renderNote(v) {
       <label class="btn outline wide filebtn">写真を撮る・選ぶ<input type="file" name="photo" accept="image/*" multiple hidden></label>
       <p class="label">周りの状況</p>
       <div class="chips">${CONDITIONS.map((c) => `<label class="chip"><input type="checkbox" name="cond" value="${esc(c)}"><span>${esc(c)}</span></label>`).join("")}</div>
-      <label class="label" for="noteMin">貼るのにかかった時間（分・移動を除く。わかれば）</label>
-      <input id="noteMin" type="number" name="noteMin" min="0" max="600" inputmode="numeric" placeholder="例: 5">
+      <p class="label" id="diffLabel">貼る難しさ（5段階）</p>
+      <div class="seg diff" role="radiogroup" aria-labelledby="diffLabel">${DIFFICULTY.map((t, k) => `<label><input type="radio" name="difficulty" value="${k + 1}"><span><b>${k + 1}</b><small>${t}</small></span></label>`).join("")}</div>
+      <p class="hint">1 とても簡単 〜 5 とても難しい。見つけやすさ・近づきやすさ・足元なども含めて選んでください。</p>
       <label class="label" for="noteText">メモ</label>
       <textarea id="noteText" name="noteText" maxlength="200" rows="3" placeholder="例: 除雪の山の裏にある。車は向かいの空き地に停められる。"></textarea>
       <button class="btn wide" type="submit">記録を保存</button>
@@ -1046,7 +1047,7 @@ function renderNote(v) {
       ${h?.notes.length ? `<ul class="notes">${h.notes.map((x) => `<li>
         <p class="small"><b>${new Date(x.at).toLocaleDateString("ja-JP")} ${fmtTime(x.at)}</b>${x.here ? `<span class="mode-tag">今回</span>${x.team != null ? `・${esc(teamTitle(x.team, k))}` : ""}` : ""}${x.number && x.number !== n ? `・当時の番号 ${esc(x.number)}` : ""}</p>
         ${x.conditions.length ? `<p>${x.conditions.map((c) => `<span class="mark hold">${esc(c)}</span>`).join(" ")}</p>` : ""}
-        ${x.workMin != null ? `<p class="small">貼るのにかかった時間: ${x.workMin}分</p>` : ""}
+        ${x.difficulty ? `<p class="small">貼る難しさ: ${fmtDifficulty(x.difficulty)}</p>` : ""}
         ${x.note ? `<p class="small">${esc(x.note)}</p>` : ""}
         ${x.photos.length ? `<div class="thumbs">${x.photos.map((id) => `<a href="/api/photo?id=${esc(id)}" target="_blank" rel="noopener"><img src="/api/photo?id=${esc(id)}" alt="掲示板の写真" loading="lazy"></a>`).join("")}</div>` : ""}
         ${x.here && room ? `<button class="go" data-act="dropNote" data-id="${x.id}">この記録を消す</button>` : ""}
@@ -1060,10 +1061,10 @@ async function saveNote(form) {
   const n = form.dataset.n;
   const input = {
     conditions: [...form.querySelectorAll("input[name=cond]:checked")].map((el) => el.value),
-    workMin: form.noteMin.value,
+    difficulty: Number(form.querySelector("input[name=difficulty]:checked")?.value) || null,
     note: form.noteText.value,
   };
-  if (!input.conditions.length && input.workMin === "" && !input.note.trim() && !notePhotos.length) return toast("写真・周りの状況・時間・メモのどれかを入れてください。");
+  if (!input.conditions.length && !input.difficulty && !input.note.trim() && !notePhotos.length) return toast("写真・周りの状況・難しさ・メモのどれかを入れてください。");
   setBusy("記録を保存しています…");
   try {
     await sendNote(room.id, n, sharedTeamOf(n), input, notePhotos.map(({ mime, data }) => ({ mime, data })));
@@ -1396,7 +1397,7 @@ const actions = {
     await loadHistory(true);
     // 入力を始めていなければ、読み直した記録で描き直す
     const f = document.querySelector("form[data-form=note]");
-    const dirty = f && (notePhotos.length || f.querySelector("input[name=cond]:checked") || f.noteMin.value || f.noteText.value);
+    const dirty = f && (notePhotos.length || f.querySelector("input[name=cond]:checked") || f.querySelector("input[name=difficulty]:checked") || f.noteText.value);
     if (view === "note" && !dirty) render();
   },
   dropPhoto: (el) => { notePhotos.splice(+el.dataset.k, 1); showNotePhotos(); },
@@ -1482,7 +1483,7 @@ $("#view").addEventListener("change", async (e) => {
     showNotePhotos();
     return;
   }
-  if (["cond", "noteMin", "noteText"].includes(el.name)) return;
+  if (["cond", "difficulty", "noteText"].includes(el.name)) return;
   if (el.matches(".stops input[type=checkbox]")) {
     setDone(el.dataset.n, el.checked);
     render();

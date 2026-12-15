@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS board_notes (
   number text,
   team integer,
   conditions jsonb NOT NULL DEFAULT '[]',
-  work_min integer,
+  difficulty smallint CHECK (difficulty BETWEEN 1 AND 5), -- 貼る難しさ（1 とても簡単 〜 5 とても難しい）
   note text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
