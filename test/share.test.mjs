@@ -104,6 +104,7 @@ test("記録: 場所の鍵・入力のそろえ方・かかった時間・前回
   assert.equal(intervalSec(0, 7 * 3600 * 1000), null, "出発がわからない");
   assert.equal(intervalSec(1, 7 * 3600 * 1000), null, "6時間より長いのは休憩・翌日として数えない");
   assert.equal(fmtMinutes(30), "1分");
+  assert.equal(fmtMinutes(12), "1分未満");
   assert.equal(fmtMinutes(3600), "1時間");
   assert.equal(fmtMinutes(3900), "1時間5分");
   const boards = [{ lat: 36.1, lon: 138.1 }, { lat: 36.2, lon: 138.2 }, { lat: 36.3, lon: 138.3 }];

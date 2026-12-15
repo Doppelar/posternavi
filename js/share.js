@@ -174,7 +174,8 @@ export function intervalSec(prevMs, nowMs) {
 
 /** 「8分」「1時間5分」の形。 */
 export function fmtMinutes(sec) {
-  const min = Math.max(0, Math.round(sec / 60));
+  if (sec < 30) return "1分未満";
+  const min = Math.round(sec / 60);
   return min >= 60 ? `${Math.floor(min / 60)}時間${min % 60 ? `${min % 60}分` : ""}` : `${min}分`;
 }
 

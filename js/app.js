@@ -906,7 +906,7 @@ async function flushPending() {
       const res = op.kind === "done" ? await sendDone(room.id, number, op.on, team) : await sendMark(room.id, number, op.status, op.note, team);
       if (pending[number] === op) delete pending[number];
       applyServerDone(res.done, res.by, res.marks);
-      applyTiming(res);
+      if (applyTiming(res)) { persist(); if (["team", "admin"].includes(view) && !reporting) render(); }
     } catch (err) {
       if (!flushPending.warned) toast(`貼った記録を送れませんでした。つながったら送り直します（${err.message}）`);
       flushPending.warned = true;
