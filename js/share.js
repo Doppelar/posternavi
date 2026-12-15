@@ -7,6 +7,7 @@ export const LIMITS = {
   member: 40, // 担当者名の文字数
   teams: 20,
   boards: 2000,
+  note: 200, // 「見つからない」の補足の文字数
 };
 
 /** 共有の ID（リンクに入る）と管理用の鍵の形。 */
@@ -49,11 +50,12 @@ export function cleanMembers(input, teams) {
   return out;
 }
 
-/** 班ごとの進み具合（貼った数・全体の数・最後に貼った時刻）。done は 番号 → 時刻（ms）。 */
-export function teamProgress(plan, done) {
+/** 班ごとの進み具合（貼った数・全体の数・最後に貼った時刻・見つからない数・保留の数）。done は 番号 → 時刻（ms）。 */
+export function teamProgress(plan, done, marks = {}) {
   return plan.routes.map((r) => {
     const times = r.numbers.map((n) => done[n]).filter(Boolean);
-    return { done: times.length, total: r.numbers.length, last: times.length ? Math.max(...times) : null };
+    const count = (s) => r.numbers.filter((n) => !done[n] && marks[n]?.status === s).length;
+    return { done: times.length, total: r.numbers.length, last: times.length ? Math.max(...times) : null, missing: count("missing"), hold: count("hold") };
   });
 }
 
@@ -68,7 +70,56 @@ export function shareUrl(base, id, adminKey = null) {
 /** リンクの # の後ろから、共有の ID と管理用の鍵を読む。 */
 export function parseShareHash(hash) {
   const p = new URLSearchParams(String(hash || "").replace(/^#/, ""));
-  const id = p.get("r"), key = p.get("k");
+  const id = p.get("r"), key = p.get("k"), t = Number(p.get("t"));
   if (!id || !ID_RE.test(id)) return null;
-  return { id, adminKey: key && KEY_RE.test(key) ? key : null };
+  return { id, adminKey: key && KEY_RE.test(key) ? key : null, team: Number.isInteger(t) && t >= 1 && t <= LIMITS.teams ? t - 1 : null };
 }
+
+// ---------- 貼った以外の報告（見つからない・保留） ----------
+
+/** 報告の種類。missing は理由つきで管理画面に上がる。hold はあとで回る。 */
+export const MARKS = { missing: "見つからない", hold: "保留" };
+/** 「見つからない」の理由の候補。 */
+export const MISSING_REASONS = ["掲示場が見当たらない", "撤去・移設されていた", "近づけない（私有地・工事・積雪など）", "その他"];
+
+/** 補足の文を、保存する形にそろえる（改行は残し、ほかの制御文字は除く）。 */
+export const cleanNote = (s) => String(s ?? "").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, "").trim().slice(0, LIMITS.note);
+
+/**
+ * 班の掲示場を、回る順に分ける。
+ *   active: まだ貼っておらず、報告もしていない（この順に回る）
+ *   held: 保留にした / missing: 見つからないと報告した
+ *   next: 次に向かう掲示場（active がなければ、保留にしたものに戻る）
+ */
+export function routeQueue(numbers, done, marks = {}) {
+  const active = [], held = [], missing = [];
+  for (const n of numbers) {
+    if (done[n]) continue;
+    const s = marks[n]?.status;
+    (s === "missing" ? missing : s === "hold" ? held : active).push(n);
+  }
+  const revisit = !active.length && held.length > 0;
+  return { active, held, missing, next: active[0] ?? held[0] ?? null, revisit };
+}
+
+/** stops（番号の並び）の from 番目から、まとめて案内する番号（まだ貼っておらず報告もしていないもの。from 自身は必ず入れる）。 */
+export function batchFrom(numbers, from, done, marks = {}, max = 10) {
+  const out = [];
+  for (let i = from; i < numbers.length && out.length < max; i++) {
+    const n = numbers[i];
+    if (i === from || (!done[n] && !marks[n])) out.push(n);
+  }
+  return out;
+}
+
+// ---------- 班ごとのリンク ----------
+
+/** 班のリンク（開くと、その班のルートがすぐ出る）。team は 0 から数える（リンクには 1 から書く）。 */
+export function teamUrl(base, id, team) {
+  const u = new URL(shareUrl(base, id));
+  u.hash += `&t=${team + 1}`;
+  return u.toString();
+}
+
+/** LINE で送る画面を開くリンク。 */
+export const lineShareUrl = (text) => `https://line.me/R/share?text=${encodeURIComponent(text)}`;

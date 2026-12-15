@@ -3,13 +3,14 @@
 //                                  管理用の鍵（x-admin-key）が合えば担当者名も返す。
 //   POST /api/room { action: "create", name, snapshot }            → { id, adminKey }
 //   POST /api/room { action: "done", id, number, on, team }        貼った・貼っていない
+//   POST /api/room { action: "mark", id, number, status, note, team }  見つからない（理由つき）・保留・取り消し（status null）
 //   POST /api/room { action: "members", id, adminKey, members }    担当者名（管理用）
 //   POST /api/room { action: "snapshot", id, adminKey, snapshot }  ルートを差し替える（管理用。貼った記録は残す）
 // 共有の ID を知っている人は、ルートを見て貼った記録をつけられる（リンクを渡した人だけが使う前提）。
 // 担当者名は、管理用の鍵を知っている人だけが見たり変えたりできる。
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { neon } from "./_neon.js";
-import { ID_RE, KEY_RE, LIMITS, boardNumbers, cleanMembers, snapshotProblem } from "../js/share.js";
+import { ID_RE, KEY_RE, LIMITS, MARKS, boardNumbers, cleanMembers, cleanNote, snapshotProblem } from "../js/share.js";
 
 const sql = neon(process.env.DATABASE_URL);
 const token = (n) => randomBytes(n).toString("base64url").slice(0, Math.ceil((n * 4) / 3));
@@ -36,11 +37,16 @@ async function readBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
 }
 
+/** 貼った記録（done・by）と、見つからない・保留の報告（marks: 番号 → { status, note, at, team }）。 */
 async function progressOf(id) {
-  const rows = await sql`SELECT number, done_at, team FROM progress WHERE room_id = ${id}`;
-  const done = {}, by = {};
-  for (const r of rows) { done[r.number] = new Date(r.done_at).getTime(); if (r.team != null) by[r.number] = r.team; }
-  return { done, by };
+  const rows = await sql`SELECT number, done_at, team, status, note FROM progress WHERE room_id = ${id}`;
+  const done = {}, by = {}, marks = {};
+  for (const r of rows) {
+    const at = new Date(r.done_at).getTime();
+    if (r.status === "done") { done[r.number] = at; if (r.team != null) by[r.number] = r.team; }
+    else marks[r.number] = { status: r.status, note: r.note || "", at, team: r.team };
+  }
+  return { done, by, marks };
 }
 
 async function getRoom(req, res) {
@@ -51,9 +57,9 @@ async function getRoom(req, res) {
     : await sql`SELECT admin_hash, name, members, updated_at, snapshot FROM rooms WHERE id = ${id}`;
   if (!row) return send(res, 404, { error: "共有が見つかりません" });
   const admin = keyOk(row, req.headers["x-admin-key"]);
-  const { done, by } = await progressOf(id);
+  const { done, by, marks } = await progressOf(id);
   send(res, 200, {
-    id, name: row.name, updatedAt: new Date(row.updated_at).getTime(), done, by, admin,
+    id, name: row.name, updatedAt: new Date(row.updated_at).getTime(), done, by, marks, admin,
     ...(row.snapshot ? { snapshot: row.snapshot } : {}),
     ...(admin ? { members: row.members } : {}),
   });
@@ -76,14 +82,24 @@ async function postRoom(req, res) {
   const [row] = await sql`SELECT admin_hash, snapshot FROM rooms WHERE id = ${id}`;
   if (!row) return send(res, 404, { error: "共有が見つかりません" });
 
-  if (action === "done") {
+  if (action === "done" || action === "mark") {
     const number = String(body.number ?? "");
     if (!boardNumbers(row.snapshot).has(number)) return send(res, 400, { error: "その番号の掲示場はありません" });
     const team = Number.isInteger(body.team) && body.team >= 0 && body.team < LIMITS.teams ? body.team : null;
-    if (body.on) await sql`INSERT INTO progress (room_id, number, team) VALUES (${id}, ${number}, ${team}) ON CONFLICT (room_id, number) DO NOTHING`;
-    else await sql`DELETE FROM progress WHERE room_id = ${id} AND number = ${number}`;
-    const { done, by } = await progressOf(id);
-    return send(res, 200, { done, by });
+    if (action === "done") {
+      // 貼った: 報告があっても上書きする / 取り消し: 貼った記録だけ消す
+      if (body.on) await sql`INSERT INTO progress (room_id, number, team, status, note) VALUES (${id}, ${number}, ${team}, 'done', NULL)
+        ON CONFLICT (room_id, number) DO UPDATE SET status = 'done', note = NULL, done_at = now(), team = EXCLUDED.team WHERE progress.status <> 'done'`;
+      else await sql`DELETE FROM progress WHERE room_id = ${id} AND number = ${number} AND status = 'done'`;
+    } else {
+      const status = body.status == null ? null : String(body.status);
+      if (status !== null && !MARKS[status]) return send(res, 400, { error: "報告の種類が正しくありません" });
+      // 報告は、貼った記録を上書きしない（先に貼った人がいれば、そちらが正しい）
+      if (status) await sql`INSERT INTO progress (room_id, number, team, status, note) VALUES (${id}, ${number}, ${team}, ${status}, ${cleanNote(body.note) || null})
+        ON CONFLICT (room_id, number) DO UPDATE SET status = EXCLUDED.status, note = EXCLUDED.note, done_at = now(), team = EXCLUDED.team WHERE progress.status <> 'done'`;
+      else await sql`DELETE FROM progress WHERE room_id = ${id} AND number = ${number} AND status <> 'done'`;
+    }
+    return send(res, 200, await progressOf(id));
   }
   if (!keyOk(row, body.adminKey)) return send(res, 403, { error: "管理用のリンクで開いてください" });
   if (action === "members") {
