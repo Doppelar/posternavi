@@ -220,3 +220,10 @@ input.url { width: 100%; box-sizing: border-box; margin: 8px 0 0; padding: 6px 8
 .notes > li { border-top: 1px solid var(--line); padding: 8px 0; }
 .notes > li:first-child { border-top: 0; }
 .notes p { margin: 2px 0; }
+button.go { text-decoration: underline; }
+.stops li.done .sname small { text-decoration: none; }
+@media (max-width: 520px) {
+  .stops li { flex-wrap: wrap; row-gap: 0; }
+  .stops label { flex-basis: 100%; }
+  .stops .golinks { width: 100%; justify-content: flex-end; margin-top: -6px; }
+}
