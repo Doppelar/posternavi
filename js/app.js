@@ -6,7 +6,7 @@ import {
   LOADS, MAX_TEAMS, MODES, ROAD_FACTOR, estimateMinutes, formatDuration, formatRoadKm, remaining, routeText,
   DEFAULT_SNOW, SNOW_LEVELS, snowSpeed, stopCostMeters, teamColor, teamName,
 } from "./plan.js";
-import { PROJECT_NAME_MAX, adminProject, clear, createProject, currentProject, deleteProject, load, loadIndex, projectOfRoom, renameProject, save, switchProject } from "./store.js";
+import { PROJECT_NAME_MAX, clear, createProject, currentProject, deleteProject, load, loadIndex, projectOfRoom, renameProject, save, switchProject } from "./store.js";
 import { createRoom, deleteNote, renameRoom, fetchHistory, fetchRoom, replaceSnapshot, saveMembers, sendDone, sendMark, sendNote, sendNotice, sendResults, sendStart } from "./room.js";
 import { qrSvg } from "./qr.js";
 import { NOTICE_MAX, clockToMs, moveBoards } from "./share.js";
@@ -188,10 +188,8 @@ function setHeader(title, back) {
   const toStatus = view === "team" && isMember();
   $("#hstatus").hidden = !toStatus;
   $("#htitle").hidden = toStatus;
-  // 班員の画面では出さない。ただし、この端末で管理用のURLも開いていれば「管理画面」として出す（管理する人が戻れるように）
-  const backToAdmin = isMember() && !!adminProject(state.room?.id);
-  $("#hproj").hidden = view === "projects" || (isMember() && !backToAdmin);
-  $("#hproj").textContent = backToAdmin ? "管理画面" : "プロジェクト";
+  // 画面はURLで決まる。班のURLで開いた画面には、管理のものを出さない
+  $("#hproj").hidden = view === "projects" || isMember();
   const b = $("#hback");
   b.hidden = !back;
   b.onclick = back ? () => go(back) : null;
@@ -2263,14 +2261,7 @@ $("#view").addEventListener("input", (e) => {
   if (form && e.target.name === "q") searchLocal(form.dataset.target, e.target.value);
 });
 
-$("#hproj").addEventListener("click", () => {
-  if (!isMember()) { actions.projects(); return; }
-  const p = adminProject(state.room?.id);
-  if (!p) return;
-  switchProject(p.id);
-  location.hash = "admin"; // 開き直したら管理画面を出す
-  location.reload();
-});
+$("#hproj").addEventListener("click", () => actions.projects());
 $("#hstatus").addEventListener("click", () => go("status"));
 
 $("#csvfile").addEventListener("change", (e) => {
@@ -2301,7 +2292,6 @@ if ((!state.list || state.list.name?.startsWith("見本")) && !state.room && !pa
 }
 
 if (location.hash === "#projects") { history.replaceState(null, "", location.pathname); view = "projects"; }
-if (location.hash === "#admin") { history.replaceState(null, "", location.pathname); if (state.room?.adminKey && state.plan) view = "admin"; }
 render();
 joinFromHash().then((joined) => { joining = false; syncUrl(); if (!joined) pollRoom(); });
 window.addEventListener("hashchange", () => {
