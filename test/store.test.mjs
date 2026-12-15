@@ -75,3 +75,16 @@ test("共有のルームから、プロジェクトを探す", () => {
   assert.equal(S.projectOfRoom("r1").id, id);
   assert.equal(S.projectOfRoom("r2"), null);
 });
+
+test("同じ共有でも、管理用と班員用は別のプロジェクトとして探す", () => {
+  S.loadIndex();
+  S.save({ ...sample("A"), room: { id: "r1", name: "市議選", adminKey: "k".repeat(32) } });
+  const admin = S.currentProject().id;
+  S.createProject("班員");
+  S.save({ ...sample("A"), room: { id: "r1", name: "市議選", adminKey: null } });
+  const member = S.currentProject().id;
+  assert.equal(S.projectOfRoom("r1", true).id, admin);
+  assert.equal(S.projectOfRoom("r1", false).id, member);
+  S.deleteProject(member);
+  assert.equal(S.projectOfRoom("r1", false), null);
+});

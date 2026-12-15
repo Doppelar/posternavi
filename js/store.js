@@ -129,7 +129,14 @@ export function deleteProject(id) {
   writeIndex(index);
 }
 
-/** 共有のルーム id から、それを開いているプロジェクトを探す。 */
-export function projectOfRoom(roomId) {
-  return loadIndex().items.find((p) => p.roomId === roomId) || null;
+/**
+ * 共有のルーム id から、それを開いているプロジェクトを探す。
+ * admin が true なら管理用の鍵を持つもの、false なら班員として開いたものだけ（同じ端末で両方を別々に持てる）。
+ */
+export function projectOfRoom(roomId, admin = null) {
+  return loadIndex().items.find((p) => {
+    if (p.roomId !== roomId) return false;
+    if (admin == null) return true;
+    return !!readJson(dataKey(p.id))?.room?.adminKey === admin;
+  }) || null;
 }

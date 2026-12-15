@@ -1373,9 +1373,13 @@ async function startShare() {
 async function joinFromHash() {
   const link = parseShareHash(location.hash);
   if (!link) return false;
-  // 別の共有ルートは、別のプロジェクトで開く（今のルートや記録を上書きしない）
-  if (state.room?.id !== link.id && (state.plan || state.room)) {
-    const found = projectOfRoom(link.id);
+  // 別の共有ルートは、別のプロジェクトで開く（今のルートや記録を上書きしない）。
+  // 同じルートでも、班のURL（鍵なし）は班員として、管理用のURLは管理する人として、別々に開く
+  // （管理する人の端末で班のURLを開いても、班員と同じ画面になるように）
+  const asAdmin = !!link.adminKey;
+  const sameRole = state.room?.id === link.id && !!state.room.adminKey === asAdmin;
+  if (!sameRole && (state.plan || state.room)) {
+    const found = projectOfRoom(link.id, asAdmin);
     if (found) switchProject(found.id);
     else createProject("共有のルート");
     location.reload(); // アドレスの #r=… は残したまま開き直す
@@ -1406,7 +1410,7 @@ async function joinFromHash() {
     state.room.team = team; // 班員として開いた班（開き直したときに、この班の画面から始める）
     persist();
     view = team != null ? "team" : data.admin ? "admin" : "plan";
-    if (fresh && (fresh.name === "共有のルート" || !fresh.total)) renameProject(fresh.id, data.name);
+    if (fresh && (fresh.name === "共有のルート" || !fresh.total)) renameProject(fresh.id, data.admin ? data.name : `${data.name}（班員として）`);
     toast(`「${data.name}」を開きました。`);
   } catch (err) {
     toast(`共有を開けませんでした（${err.message}）`);
