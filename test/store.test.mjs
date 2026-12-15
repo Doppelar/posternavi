@@ -89,3 +89,24 @@ test("同じ共有でも、管理用と班員用は別のプロジェクトと�
   assert.equal(S.projectOfRoom("r1", false), null);
 });
 
+
+test("共有のURLなしで開いたら、班員として開いたプロジェクトではなく、管理する人の側を開く", () => {
+  S.loadIndex();
+  S.save({ ...sample("A"), room: { id: "r1", name: "a", adminKey: "k".repeat(32) } });
+  const own = S.currentProject().id;
+  S.createProject("班員");
+  S.save({ ...sample("A"), room: { id: "r1", name: "a", adminKey: null } });
+  S.preferOwnProject();
+  assert.equal(S.currentProject().id, own);
+  S.preferOwnProject();
+  assert.equal(S.currentProject().id, own);
+});
+
+test("管理する人の側がなければ、新しく作って開く", () => {
+  S.loadIndex();
+  S.save({ ...sample("A"), room: { id: "r1", name: "a", adminKey: null } });
+  const member = S.currentProject().id;
+  S.preferOwnProject();
+  assert.notEqual(S.currentProject().id, member);
+  assert.equal(S.load(), null);
+});

@@ -76,6 +76,24 @@ export function currentProject() {
   return index.items.find((p) => p.id === index.current);
 }
 
+/**
+ * 共有のURL（#r=…）なしで開いたときは、管理する人の側のプロジェクトを開く。
+ * 班のURLで開いた（班員として開いた）プロジェクトが今のものなら、管理する人の側のいちばん新しいものに替える（なければ作る）。
+ */
+export function preferOwnProject() {
+  const index = loadIndex();
+  const isMemberData = (id) => { const r = readJson(dataKey(id))?.room; return !!r?.id && !r.adminKey; };
+  if (!isMemberData(index.current)) return;
+  const own = index.items.find((p) => !isMemberData(p.id));
+  if (own) index.current = own.id;
+  else {
+    const id = newId();
+    index.items.unshift(blank(id, "はじめのプロジェクト"));
+    index.current = id;
+  }
+  writeIndex(index);
+}
+
 export function load() {
   return readJson(dataKey(loadIndex().current));
 }

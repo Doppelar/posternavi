@@ -6,7 +6,7 @@ import {
   LOADS, MAX_TEAMS, MODES, ROAD_FACTOR, estimateMinutes, formatDuration, formatRoadKm, remaining, routeText,
   DEFAULT_SNOW, SNOW_LEVELS, snowSpeed, stopCostMeters, teamColor, teamName,
 } from "./plan.js";
-import { PROJECT_NAME_MAX, clear, createProject, currentProject, deleteProject, load, loadIndex, projectOfRoom, renameProject, save, switchProject } from "./store.js";
+import { PROJECT_NAME_MAX, preferOwnProject, clear, createProject, currentProject, deleteProject, load, loadIndex, projectOfRoom, renameProject, save, switchProject } from "./store.js";
 import { createRoom, deleteNote, renameRoom, fetchHistory, fetchRoom, replaceSnapshot, saveMembers, sendDone, sendMark, sendNote, sendNotice, sendResults, sendStart } from "./room.js";
 import { qrSvg } from "./qr.js";
 import { NOTICE_MAX, clockToMs, moveBoards } from "./share.js";
@@ -23,6 +23,8 @@ const CITY = { name: "小諸市", center: [36.3275, 138.4256], zoom: 13 };
 const KOMORO_LIST = { url: "data/komoro-boards.csv", name: "小諸市のポスター掲示場" };
 const BUSY_TEXT = "ルートを計算しています…";
 
+// 画面はURLで決める。共有のURLなしで開いたら、管理する人の側（設定・ルート・管理画面）を出す
+if (!parseShareHash(location.hash)) preferOwnProject();
 const saved = load() || {};
 const state = {
   list: saved.list || null, // { name, boards: [{ number, name, address, lat, lon }] }
