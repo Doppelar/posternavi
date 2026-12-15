@@ -14,6 +14,8 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const DEFAULT_SETTINGS = { mode: "driving", snow: DEFAULT_SNOW, workMin: 3, teams: 1, returnToStart: true, endFixed: false, skipDone: true, roads: true };
 const CITY = { name: "小諸市", center: [36.3275, 138.4256], zoom: 13 };
 const SAMPLE_START = { lat: 36.32653, lon: 138.42554, label: "見本の出発地点" };
+/** アプリに同梱した、小諸市のポスター掲示場の一覧（誰が開いても同じ一覧を使えるように）。 */
+const KOMORO_LIST = { url: "data/komoro-boards.csv", name: "小諸市のポスター掲示場" };
 const BUSY_TEXT = "ルートを計算しています…";
 
 const saved = load() || {};
@@ -252,11 +254,12 @@ function renderSetup(v) {
     <p class="intro">小諸市の道路データ（OpenStreetMap）を使って、道に沿った距離で、掲示場を回る短い順番を探します。</p>
     <section class="card">
       <h2><span class="step">1</span>掲示場の一覧</h2>
-      ${list ? `<p><b>${esc(list.name)}</b>　${list.boards.length}か所${dc ? `（貼り終えた ${dc}か所）` : ""}</p>` : `<p class="muted">まだありません。CSV を読み込むか、見本で試してください。</p>`}
+      ${list ? `<p><b>${esc(list.name)}</b>　${list.boards.length}か所${dc ? `（貼り終えた ${dc}か所）` : ""}</p>` : `<p class="muted">まだありません。小諸市の掲示場を入れるか、CSV を読み込んでください。</p>`}
       ${report}
       ${outside ? `<p class="warn">小諸市の外にある掲示場が${outside}か所あります。道路データは市の周り約1kmまでなので、遠い掲示場は直線距離で見積もります。</p>` : ""}
       <div class="row">
-        <button class="btn" data-act="csv">CSVを読み込む</button>
+        <button class="btn" data-act="komoro">小諸市の掲示場</button>
+        <button class="btn outline" data-act="csv">CSVを読み込む</button>
         <button class="btn outline" data-act="sample">見本を入れる</button>
       </div>
       <p class="hint">CSV の列は「番号・掲示場名・緯度・経度」（設置場所はあれば）。見出しの名前が違っても自動で割り当てます。</p>
@@ -706,6 +709,26 @@ function doImport() {
   go("setup");
 }
 
+/**
+ * 同梱の小諸市の掲示場一覧を入れる。ask が false なら確かめずに入れる（一覧がまだないときの最初の表示）。
+ */
+async function applyKomoroList({ ask = true } = {}) {
+  if (ask && !confirmReplace()) return;
+  try {
+    const res = await fetch(KOMORO_LIST.url);
+    if (!res.ok) throw new Error(String(res.status));
+    const table = C.readTable(await res.arrayBuffer());
+    const { boards } = C.buildBoards(table, C.autoMapping(table.headers, table.rows));
+    if (!boards.length) throw new Error("empty");
+    applyList(KOMORO_LIST.name, boards, null);
+    persist();
+    toast(`小諸市の掲示場 ${boards.length}か所を入れました。`);
+  } catch {
+    toast("小諸市の掲示場の一覧を読めませんでした。");
+  }
+  render();
+}
+
 async function applySample() {
   if (!confirmReplace()) return;
   try {
@@ -769,6 +792,7 @@ function setDone(number, on) {
 const actions = {
   csv: () => $("#csvfile").click(),
   sample: applySample,
+  komoro: () => applyKomoroList(),
   pick: (el) => {
     pickTarget = el.dataset.target;
     const p = getPlace(pickTarget);
@@ -891,5 +915,8 @@ fetch("data/komoro-boundary.json")
   .then((res) => (res.ok ? res.json() : null))
   .then((data) => { if (data?.rings) { boundary = data.rings; render(); } })
   .catch(() => { /* 境界がなくても動く（市の外の警告と境界線が出ないだけ） */ });
+
+// 一覧がまだなければ、小諸市の掲示場を入れておく（スマホを変えても、ほかの人が開いても同じ一覧から始められる）
+if (!state.list) applyKomoroList({ ask: false });
 
 render();
